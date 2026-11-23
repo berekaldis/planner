@@ -363,10 +363,12 @@ class AppServiceProvider extends ServiceProvider
             }
 
             // Auto-heal schema & department goal assignments for BI, F&B, and DGM
-            if (!Cache::has('auto_heal_bi_fb_dgm_goals_v3')) {
+            if (!Cache::has('auto_heal_bi_fb_dgm_goals_v4')) {
                 if (Schema::hasTable('monthly_strategy_activations')) {
                     try {
+                        DB::statement("SET FOREIGN_KEY_CHECKS=0");
                         DB::statement("ALTER TABLE `monthly_strategy_activations` MODIFY COLUMN `department_id` INT NULL");
+                        DB::statement("SET FOREIGN_KEY_CHECKS=1");
                     } catch (\Throwable $e) {}
                 }
 
@@ -477,7 +479,7 @@ class AppServiceProvider extends ServiceProvider
                         }
                     }
                 }
-                Cache::forever('auto_heal_bi_fb_dgm_goals_v3', true);
+                Cache::forever('auto_heal_bi_fb_dgm_goals_v4', true);
             }
         } catch (\Throwable $e) {
             // Graceful fallback if database connection or migration is not yet initialized

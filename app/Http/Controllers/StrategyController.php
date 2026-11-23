@@ -153,39 +153,18 @@ class StrategyController extends Controller
             'is_active' => 'required|boolean',
         ]);
 
-        $goal = AnnualGoal::with('departments')->findOrFail($validated['annual_goal_id']);
-        $newStatus = $validated['is_active'] ? 'YES' : 'NO';
-        $userId = Auth::id();
-        $now = now();
+        try {
+            $goal = AnnualGoal::with('departments')->findOrFail($validated['annual_goal_id']);
+            $newStatus = $validated['is_active'] ? 'YES' : 'NO';
+            $userId = Auth::id();
+            $now = now();
 
-        $ownerDepts = $goal->departments;
-        $records = [];
-        if ($ownerDepts->isEmpty()) {
-            $deptId = $goal->responsible_department_id ?: null;
-            if ($deptId) {
-                \Illuminate\Support\Facades\DB::table('annual_goal_departments')->insertOrIgnore([
-                    'annual_goal_id' => $goal->id,
-                    'department_id' => $deptId,
-                    'is_primary' => 1,
-                    'created_at' => $now,
-                ]);
-            }
-            $records[] = [
-                'annual_goal_id' => $goal->id,
-                'department_id' => $deptId,
-                'year' => $validated['year'],
-                'month' => $validated['month'],
-                'active' => $newStatus,
-                'activated_by' => $userId,
-                'activated_at' => $now,
-                'updated_by' => $userId,
-                'updated_at' => $now,
-            ];
-        } else {
-            foreach ($ownerDepts as $dept) {
+            $deptIds = $this->resolveDepartmentIdsForGoal($goal);
+            $records = [];
+            foreach ($deptIds as $dId) {
                 $records[] = [
                     'annual_goal_id' => $goal->id,
-                    'department_id' => $dept->id,
+                    'department_id' => $dId,
                     'year' => $validated['year'],
                     'month' => $validated['month'],
                     'active' => $newStatus,
@@ -195,45 +174,56 @@ class StrategyController extends Controller
                     'updated_at' => $now,
                 ];
             }
+
+            if (!empty($records)) {
+                MonthlyStrategyActivation::upsert(
+                    $records,
+                    ['annual_goal_id', 'department_id', 'year', 'month'],
+                    ['active', 'updated_by', 'updated_at']
+                );
+            }
+
+            $action = $validated['is_active'] ? 'ACTIVATED' : 'DEACTIVATED';
+            AuditLog::log(
+                'STRATEGY_ACTIVATION',
+                'strategy',
+                "General Manager {$action} strategy {$goal->goal_code} ({$goal->title}) for {$validated['month']} {$validated['year']}",
+                $goal->id
+            );
+
+            $activeGoalIds = MonthlyStrategyActivation::where('year', $validated['year'])
+                ->where('month', $validated['month'])
+                ->where('active', 'YES')
+                ->pluck('annual_goal_id')
+                ->unique()
+                ->toArray();
+
+            $activeCount = count($activeGoalIds);
+            $totalCount = AnnualGoal::where('year', $validated['year'])->where('status', 'ACTIVE')->count();
+
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json([
+                    'success' => true,
+                    'is_active' => (bool)$validated['is_active'],
+                    'goal_id' => $goal->id,
+                    'active_count' => $activeCount,
+                    'inactive_count' => max(0, $totalCount - $activeCount),
+                    'total_count' => $totalCount,
+                    'message' => "Strategy {$goal->goal_code} {$action} for {$validated['month']} {$validated['year']}.",
+                ]);
+            }
+
+            return back()->with('success', "Strategy {$goal->goal_code} {$action} successfully.");
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error("Failed to toggle strategy activation: " . $e->getMessage(), ['exception' => $e]);
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Failed to update strategy activation. Please try again or check department assignment.',
+                ], 500);
+            }
+            return back()->with('error', 'Failed to update strategy activation.');
         }
-
-        MonthlyStrategyActivation::upsert(
-            $records,
-            ['annual_goal_id', 'department_id', 'year', 'month'],
-            ['active', 'updated_by', 'updated_at']
-        );
-
-        $action = $validated['is_active'] ? 'ACTIVATED' : 'DEACTIVATED';
-        AuditLog::log(
-            'STRATEGY_ACTIVATION',
-            'strategy',
-            "General Manager {$action} strategy {$goal->goal_code} ({$goal->goal_title}) for {$validated['month']} {$validated['year']}",
-            $goal->id
-        );
-
-        $activeGoalIds = MonthlyStrategyActivation::where('year', $validated['year'])
-            ->where('month', $validated['month'])
-            ->where('active', 'YES')
-            ->pluck('annual_goal_id')
-            ->unique()
-            ->toArray();
-
-        $activeCount = count($activeGoalIds);
-        $totalCount = AnnualGoal::where('year', $validated['year'])->where('status', 'ACTIVE')->count();
-
-        if ($request->wantsJson() || $request->ajax()) {
-            return response()->json([
-                'success' => true,
-                'is_active' => (bool)$validated['is_active'],
-                'goal_id' => $goal->id,
-                'active_count' => $activeCount,
-                'inactive_count' => max(0, $totalCount - $activeCount),
-                'total_count' => $totalCount,
-                'message' => "Strategy {$goal->goal_code} {$action} for {$validated['month']} {$validated['year']}.",
-            ]);
-        }
-
-        return back()->with('success', "Strategy {$goal->goal_code} {$action} successfully.");
     }
 
     public function bulkActivation(Request $request)
@@ -247,67 +237,46 @@ class StrategyController extends Controller
             'all' => 'nullable|boolean',
         ]);
 
-        $year = $validated['year'];
-        $month = $validated['month'];
-        $isActive = (bool)$validated['is_active'];
-        $newStatus = $isActive ? 'YES' : 'NO';
-        $userId = Auth::id();
-        $now = now();
+        try {
+            $year = $validated['year'];
+            $month = $validated['month'];
+            $isActive = (bool)$validated['is_active'];
+            $newStatus = $isActive ? 'YES' : 'NO';
+            $userId = Auth::id();
+            $now = now();
 
-        if (!empty($validated['all'])) {
-            $goals = AnnualGoal::with('departments')
-                ->where('year', $year)
-                ->where('status', 'ACTIVE')
-                ->get();
-        } elseif (!empty($validated['annual_goal_ids'])) {
-            $goals = AnnualGoal::with('departments')
-                ->whereIn('id', $validated['annual_goal_ids'])
-                ->get();
-        } else {
-            return response()->json([
-                'success' => false,
-                'message' => 'No strategy plans selected for bulk action.'
-            ], 422);
-        }
-
-        if ($goals->isEmpty()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'No matching active strategy plans found.'
-            ], 404);
-        }
-
-        $records = [];
-        $goalIds = [];
-        foreach ($goals as $goal) {
-            $goalIds[] = $goal->id;
-            $depts = $goal->departments;
-            if ($depts->isEmpty()) {
-                $deptId = $goal->responsible_department_id ?: null;
-                if ($deptId) {
-                    \Illuminate\Support\Facades\DB::table('annual_goal_departments')->insertOrIgnore([
-                        'annual_goal_id' => $goal->id,
-                        'department_id' => $deptId,
-                        'is_primary' => 1,
-                        'created_at' => $now,
-                    ]);
-                }
-                $records[] = [
-                    'annual_goal_id' => $goal->id,
-                    'department_id' => $deptId,
-                    'year' => $year,
-                    'month' => $month,
-                    'active' => $newStatus,
-                    'activated_by' => $userId,
-                    'activated_at' => $now,
-                    'updated_by' => $userId,
-                    'updated_at' => $now,
-                ];
+            if (!empty($validated['all'])) {
+                $goals = AnnualGoal::with('departments')
+                    ->where('year', $year)
+                    ->where('status', 'ACTIVE')
+                    ->get();
+            } elseif (!empty($validated['annual_goal_ids'])) {
+                $goals = AnnualGoal::with('departments')
+                    ->whereIn('id', $validated['annual_goal_ids'])
+                    ->get();
             } else {
-                foreach ($depts as $dept) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'No strategy plans selected for bulk action.'
+                ], 422);
+            }
+
+            if ($goals->isEmpty()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'No matching active strategy plans found.'
+                ], 404);
+            }
+
+            $records = [];
+            $goalIds = [];
+            foreach ($goals as $goal) {
+                $goalIds[] = $goal->id;
+                $deptIds = $this->resolveDepartmentIdsForGoal($goal);
+                foreach ($deptIds as $dId) {
                     $records[] = [
                         'annual_goal_id' => $goal->id,
-                        'department_id' => $dept->id,
+                        'department_id' => $dId,
                         'year' => $year,
                         'month' => $month,
                         'active' => $newStatus,
@@ -318,46 +287,127 @@ class StrategyController extends Controller
                     ];
                 }
             }
-        }
 
-        if (!empty($records)) {
-            MonthlyStrategyActivation::upsert(
-                $records,
-                ['annual_goal_id', 'department_id', 'year', 'month'],
-                ['active', 'updated_by', 'updated_at']
+            if (!empty($records)) {
+                foreach (array_chunk($records, 200) as $chunk) {
+                    MonthlyStrategyActivation::upsert(
+                        $chunk,
+                        ['annual_goal_id', 'department_id', 'year', 'month'],
+                        ['active', 'updated_by', 'updated_at']
+                    );
+                }
+            }
+
+            $actionWord = $isActive ? 'ACTIVATED' : 'DEACTIVATED';
+            $actionTitle = $isActive ? 'TRUE (Active)' : 'FALSE (Inactive)';
+            $count = count($goalIds);
+
+            AuditLog::log(
+                'BULK_STRATEGY_ACTIVATION',
+                'strategy',
+                "General Manager {$actionWord} {$count} strategy plan(s) in bulk for {$month} {$year}",
+                null
             );
+
+            $activeGoalIds = MonthlyStrategyActivation::where('year', $year)
+                ->where('month', $month)
+                ->where('active', 'YES')
+                ->pluck('annual_goal_id')
+                ->unique()
+                ->toArray();
+
+            $activeCount = count($activeGoalIds);
+            $totalCount = AnnualGoal::where('year', $year)->where('status', 'ACTIVE')->count();
+
+            return response()->json([
+                'success' => true,
+                'is_active' => $isActive,
+                'goal_ids' => $goalIds,
+                'active_count' => $activeCount,
+                'inactive_count' => max(0, $totalCount - $activeCount),
+                'total_count' => $totalCount,
+                'message' => "Successfully set {$count} strategic plan(s) to {$actionTitle}."
+            ]);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error("Failed to execute bulk strategy activation: " . $e->getMessage(), ['exception' => $e]);
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to execute bulk strategy action. Please check server logs.',
+            ], 500);
+        }
+    }
+
+    /**
+     * Resolve the target department IDs for a goal's activation.
+     * Ensures we NEVER pass NULL department_id to monthly_strategy_activations.
+     */
+    protected function resolveDepartmentIdsForGoal(AnnualGoal $goal): array
+    {
+        // 1. Check if the goal has assigned departments via relation
+        $deptIds = $goal->departments ? $goal->departments->pluck('id')->filter()->all() : [];
+        if (!empty($deptIds)) {
+            return array_values(array_unique(array_map('intval', $deptIds)));
         }
 
-        $actionWord = $isActive ? 'ACTIVATED' : 'DEACTIVATED';
-        $actionTitle = $isActive ? 'TRUE (Active)' : 'FALSE (Inactive)';
-        $count = count($goalIds);
+        // 2. Check if responsible_department_id is set and points to an existing department
+        if (!empty($goal->responsible_department_id)) {
+            $respDept = Department::find($goal->responsible_department_id);
+            if ($respDept) {
+                \Illuminate\Support\Facades\DB::table('annual_goal_departments')->insertOrIgnore([
+                    'annual_goal_id' => $goal->id,
+                    'department_id' => $respDept->id,
+                    'is_primary' => 1,
+                    'created_at' => now(),
+                ]);
+                return [(int)$respDept->id];
+            }
+        }
 
-        AuditLog::log(
-            'BULK_STRATEGY_ACTIVATION',
-            'strategy',
-            "General Manager {$actionWord} {$count} strategy plan(s) in bulk for {$month} {$year}",
-            null
-        );
+        // 3. Fallback: Check if this is one of the known official goals (G01-G58)
+        $officialDeptMap = [
+            'G01' => 'PM',  'G02' => 'PM',  'G03' => 'PM',  'G04' => 'TND', 'G05' => 'QAR',
+            'G06' => 'OPS', 'G07' => 'MKT', 'G08' => 'DGM', 'G09' => 'OPS', 'G10' => 'MKT',
+            'G11' => 'MKT', 'G12' => 'MKT', 'G13' => 'MKT', 'G14' => 'MKT', 'G15' => 'MKT',
+            'G16' => 'MKT', 'G17' => 'MKT', 'G18' => 'MKT', 'G19' => 'FB',  'G20' => 'FB',
+            'G21' => 'FB',  'G22' => 'SCM', 'G23' => 'FIN', 'G24' => 'SCM', 'G25' => 'SCM',
+            'G26' => 'SCM', 'G27' => 'SCM', 'G28' => 'QAR', 'G29' => 'IT',  'G30' => 'SCM',
+            'G31' => 'IT',  'G32' => 'OPS', 'G33' => 'FB',  'G34' => 'FB',  'G35' => 'MKT',
+            'G36' => 'OPS', 'G37' => 'FIN', 'G38' => 'FIN', 'G39' => 'FIN', 'G40' => 'FIN',
+            'G41' => 'FIN', 'G42' => 'FIN', 'G43' => 'HR',  'G44' => 'HR',  'G45' => 'HR',
+            'G46' => 'FIN', 'G47' => 'FIN', 'G48' => 'OPS', 'G49' => 'LOG', 'G50' => 'LOG',
+            'G51' => 'BI',  'G52' => 'BI',  'G53' => 'BI',  'G54' => 'BI',  'G55' => 'BI',
+            'G56' => 'BI',  'G57' => 'BI',  'G58' => 'BI',
+        ];
 
-        $activeGoalIds = MonthlyStrategyActivation::where('year', $year)
-            ->where('month', $month)
-            ->where('active', 'YES')
-            ->pluck('annual_goal_id')
-            ->unique()
-            ->toArray();
+        $code = strtoupper(trim($goal->goal_code ?? ''));
+        if (isset($officialDeptMap[$code])) {
+            $deptCode = $officialDeptMap[$code];
+            $matchedDept = Department::where('department_code', $deptCode)
+                ->orWhere('department_code', 'LIKE', "%{$deptCode}%")
+                ->first();
+            if ($matchedDept) {
+                $goal->update(['responsible_department_id' => $matchedDept->id]);
+                \Illuminate\Support\Facades\DB::table('annual_goal_departments')->insertOrIgnore([
+                    'annual_goal_id' => $goal->id,
+                    'department_id' => $matchedDept->id,
+                    'is_primary' => 1,
+                    'created_at' => now(),
+                ]);
+                return [(int)$matchedDept->id];
+            }
+        }
 
-        $activeCount = count($activeGoalIds);
-        $totalCount = AnnualGoal::where('year', $year)->where('status', 'ACTIVE')->count();
+        // 4. If the goal is Company-Wide / Enterprise (no specific department),
+        // activate for ALL active departments so every department can participate
+        // and department_id is NEVER NULL!
+        $allActiveDeptIds = Department::where('active', 1)->pluck('id')->filter()->all();
+        if (!empty($allActiveDeptIds)) {
+            return array_values(array_map('intval', $allActiveDeptIds));
+        }
 
-        return response()->json([
-            'success' => true,
-            'is_active' => $isActive,
-            'goal_ids' => $goalIds,
-            'active_count' => $activeCount,
-            'inactive_count' => max(0, $totalCount - $activeCount),
-            'total_count' => $totalCount,
-            'message' => "Successfully set {$count} strategic plan(s) to {$actionTitle}."
-        ]);
+        // 5. Ultimate safety net: any department ID
+        $firstDeptId = Department::value('id');
+        return $firstDeptId ? [(int)$firstDeptId] : [];
     }
 
     public function storeGoal(Request $request)

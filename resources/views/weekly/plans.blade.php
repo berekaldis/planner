@@ -913,8 +913,12 @@
         if (typeSelect && planType) {
             typeSelect.value = planType;
         }
-        if (targetInput && dod && (!targetInput.value || targetInput.value.length < 5)) {
-            targetInput.value = dod;
+        if (targetInput) {
+            if (dod && dod.trim() !== '') {
+                targetInput.placeholder = "e.g. " + dod.trim();
+            } else {
+                targetInput.placeholder = "Clear output or criteria for when this weekly task is DONE...";
+            }
         }
     }
 
@@ -982,12 +986,22 @@
         if (createModal) {
             createModal.addEventListener('shown.bs.modal', function () {
                 toggleWeeklyTaskType();
+                const targetInput = document.getElementById('taskTargetInput');
+                if (targetInput) {
+                    targetInput.value = '';
+                    targetInput.placeholder = "Clear output or criteria for when this weekly task is DONE...";
+                }
             });
             createModal.addEventListener('hidden.bs.modal', function () {
                 const form = createModal.querySelector('form');
                 if (form) {
                     form.reset();
                     toggleWeeklyTaskType();
+                }
+                const targetInput = document.getElementById('taskTargetInput');
+                if (targetInput) {
+                    targetInput.value = '';
+                    targetInput.placeholder = "Clear output or criteria for when this weekly task is DONE...";
                 }
             });
         }

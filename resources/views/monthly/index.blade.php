@@ -823,13 +823,21 @@
         const targetInput = document.getElementById('monthlyTargetInput');
 
         if (titleInput && (!titleInput.value || titleInput.value.length < 5)) {
-            titleInput.value = title;
+            titleInput.placeholder = title ? "e.g. " + title.trim() : "Short descriptive title of monthly deliverable";
         }
-        if (dodInput && (!dodInput.value || dodInput.value.length < 5)) {
-            dodInput.value = dod;
+        if (dodInput) {
+            if (dod && dod.trim() !== '') {
+                dodInput.placeholder = "e.g. " + dod.trim();
+            } else {
+                dodInput.placeholder = "Clear criteria for when this plan is considered complete...";
+            }
         }
-        if (targetInput && (!targetInput.value || targetInput.value.length < 5)) {
-            targetInput.value = target;
+        if (targetInput) {
+            if (target && target.trim() !== '') {
+                targetInput.placeholder = "e.g. " + target.trim();
+            } else {
+                targetInput.placeholder = "Specific quantifiable target for this month";
+            }
         }
     }
 
@@ -938,12 +946,32 @@
         if (createModal) {
             createModal.addEventListener('shown.bs.modal', function () {
                 togglePlanType();
+                const dodInput = document.getElementById('dodInput');
+                if (dodInput) {
+                    dodInput.value = '';
+                    dodInput.placeholder = "Clear criteria for when this plan is considered complete...";
+                }
+                const targetInput = document.getElementById('monthlyTargetInput');
+                if (targetInput) {
+                    targetInput.value = '';
+                    targetInput.placeholder = "Specific quantifiable target for this month";
+                }
             });
             createModal.addEventListener('hidden.bs.modal', function () {
                 const form = createModal.querySelector('form');
                 if (form) {
                     form.reset();
                     togglePlanType();
+                }
+                const dodInput = document.getElementById('dodInput');
+                if (dodInput) {
+                    dodInput.value = '';
+                    dodInput.placeholder = "Clear criteria for when this plan is considered complete...";
+                }
+                const targetInput = document.getElementById('monthlyTargetInput');
+                if (targetInput) {
+                    targetInput.value = '';
+                    targetInput.placeholder = "Specific quantifiable target for this month";
                 }
             });
         }
