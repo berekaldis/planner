@@ -186,9 +186,13 @@
                         VCH-MPL-{{ substr($selectedYear, 0, 4) }}-{{ strtoupper(substr($selectedMonth, 0, 3)) }}-{{ $department->department_code }}
                     </div>
                     <div>
-                        @if($timingStatus === 'ON_TIME')
+                        @if(in_array($timingStatus, ['ON_TIME', 'SUBMITTED']))
                             <span class="voucher-status-stamp stamp-ontime">
                                 <i class="fas fa-circle-check me-1"></i> SUBMITTED ON-TIME
+                            </span>
+                        @elseif($timingStatus === 'DELAY_APPROVED')
+                            <span class="voucher-status-stamp stamp-ontime">
+                                <i class="fas fa-shield-alt me-1"></i> DELAY APPROVED
                             </span>
                         @elseif($timingStatus === 'LATE')
                             <span class="voucher-status-stamp stamp-late">
@@ -320,6 +324,41 @@
                 </div>
             @endif
 
+            @if(isset($gmAddedPlans) && $gmAddedPlans->isNotEmpty())
+                <!-- Body: 3. GM Added Plans -->
+                <div class="d-flex justify-content-between align-items-center mb-2 mt-3">
+                    <h6 class="fw-bold text-dark mb-0">
+                        <i class="fas fa-user-tie text-warning me-2"></i> Section 3: GM Added Directives / Plans
+                    </h6>
+                    <span class="badge bg-warning-subtle text-dark border border-warning small">
+                        {{ $gmAddedPlans->count() }} GM Added Plan(s)
+                    </span>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="voucher-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 45px;" class="text-center">#</th>
+                                <th>GM Added Plan Title</th>
+                                <th>Monthly Target / Deliverable</th>
+                                <th>Definition of Done (DOD)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($gmAddedPlans as $idx => $gp)
+                                <tr>
+                                    <td class="text-center fw-bold text-muted">{{ $idx + 1 }}</td>
+                                    <td class="fw-bold text-dark">{{ $gp->title }}</td>
+                                    <td class="text-warning-emphasis fw-semibold">{{ $gp->monthly_target }}</td>
+                                    <td class="text-muted small">{{ $gp->definition_of_done }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+
             <!-- Summary Totals Box -->
             <div class="row g-2 mb-3">
                 <div class="col-md-4">
@@ -330,8 +369,8 @@
                 </div>
                 <div class="col-md-4">
                     <div class="p-2.5 border rounded bg-light text-center">
-                        <small class="text-muted text-uppercase fw-semibold d-block">Strategic vs Operational</small>
-                        <strong class="fs-5 text-dark">{{ $strategyPlans->count() }} Strat &bull; {{ $operationalPlans->count() }} Ops</strong>
+                        <small class="text-muted text-uppercase fw-semibold d-block">Plan Mix</small>
+                        <strong class="fs-6 text-dark">{{ $strategyPlans->count() }} Strat &bull; {{ $operationalPlans->count() }} Ops @if(isset($gmAddedPlans) && $gmAddedPlans->count() > 0) &bull; {{ $gmAddedPlans->count() }} GM @endif</strong>
                     </div>
                 </div>
                 <div class="col-md-4">

@@ -556,8 +556,8 @@ class AdminController extends Controller
                     'desc' => 'View 13-department compliance, timely submission rates and historical trends',
                     'super_admin' => true, 'gm_management' => true, 'dept_head' => false, 'it_admin' => false,
                 ],
-                'Why Not Done Root Cause Analysis' => [
-                    'desc' => 'Access organizational failure categorization and recovery action plans',
+                'Not Done Tasks Analysis' => [
+                    'desc' => 'Review incomplete tasks, explanations, and recovery action plans',
                     'super_admin' => true, 'gm_management' => true, 'dept_head' => true, 'it_admin' => false,
                 ],
                 'Deadline Escalation Tracking' => [

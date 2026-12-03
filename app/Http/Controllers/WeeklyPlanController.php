@@ -19,73 +19,105 @@ class WeeklyPlanController extends Controller
     public function index(Request $request)
     {
         $user = Auth::user();
-        $deptId = $request->query('department_id', $user->department_id);
-
-        if (!$user->canAccessAllDepartments() && $user->department_id != $deptId) {
-            $deptId = $user->department_id;
-        }
-
-        if (!$deptId) {
-            $firstDept = Department::where('active', 1)->first();
-            $deptId = $firstDept ? $firstDept->id : 1;
-        }
-
-        $department = Department::findOrFail($deptId);
-
         $selectedYear = $request->query('year', kaldis_setting('current_planning_year', config('kaldis.current_planning_year')));
         $selectedMonth = $request->query('month', kaldis_setting('current_planning_month', config('kaldis.current_planning_month')));
         $selectedWeek = (int)$request->query('week', 1);
 
-        // Fetch monthly plans for this department & month
-        $monthlyPlans = MonthlyPlan::with('annualGoal')
-            ->where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->orderBy('plan_type', 'desc')
-            ->get();
-
-        $weeklyPlan = WeeklyPlan::firstOrCreate([
-            'department_id' => $deptId,
-            'year' => $selectedYear,
-            'month' => $selectedMonth,
-            'week_number' => $selectedWeek,
-        ], [
-            'status' => 'DRAFT',
-            'created_by' => $user->id,
-        ]);
-
-        $tasks = WeeklyTask::with(['monthlyPlan.annualGoal', 'result'])
-            ->where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->where('week_number', $selectedWeek)
-            ->orderBy('plan_type', 'desc')
-            ->orderBy('id')
-            ->get();
-
-        $allDepartments = $user->canAccessAllDepartments()
-            ? Department::where('active', 1)->orderBy('department_name')->get()
-            : collect([$department]);
-
-        $submission = Submission::where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->where('week_number', $selectedWeek)
-            ->first();
-
-        // Sync GM feedback from WeeklyReport if present
-        $weeklyReport = \App\Models\WeeklyReport::where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->where('week_number', $selectedWeek)
-            ->first();
-
-        if ($submission && $weeklyReport && empty($submission->gm_feedback) && !empty($weeklyReport->gm_feedback)) {
-            $submission->gm_feedback = $weeklyReport->gm_feedback;
-            $submission->gm_feedback_at = $weeklyReport->gm_feedback_at;
+        if ($user->canAccessAllDepartments()) {
+            $allDepartments = Department::where('active', 1)->orderBy('department_name')->get();
+            $requestedDeptId = $request->query('department_id');
+            $deptId = !empty($requestedDeptId) ? (int)$requestedDeptId : null;
+        } else {
+            $deptId = $user->department_id;
+            $allDepartments = Department::where('id', $deptId)->get();
         }
 
-        $lastWeekPerf = get_last_week_performance_data($deptId, $selectedYear, $selectedMonth, $selectedWeek);
+        $department = $deptId ? Department::findOrFail($deptId) : null;
+
+        if ($department) {
+            // Fetch monthly plans for this department & month
+            $monthlyPlans = MonthlyPlan::with('annualGoal')
+                ->where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->orderBy('plan_type', 'desc')
+                ->get();
+
+            $weeklyPlan = WeeklyPlan::firstOrCreate([
+                'department_id' => $deptId,
+                'year' => $selectedYear,
+                'month' => $selectedMonth,
+                'week_number' => $selectedWeek,
+            ], [
+                'status' => 'DRAFT',
+                'created_by' => $user->id,
+            ]);
+
+            $tasks = WeeklyTask::with(['monthlyPlan.annualGoal', 'result'])
+                ->where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->orderBy('plan_type', 'desc')
+                ->orderBy('id')
+                ->get();
+
+            $submission = Submission::where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->first();
+
+            // Sync GM feedback from WeeklyReport if present
+            $weeklyReport = \App\Models\WeeklyReport::where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->first();
+
+            if ($submission && $weeklyReport && empty($submission->gm_feedback) && !empty($weeklyReport->gm_feedback)) {
+                $submission->gm_feedback = $weeklyReport->gm_feedback;
+                $submission->gm_feedback_at = $weeklyReport->gm_feedback_at;
+            }
+
+            $lastWeekPerf = get_last_week_performance_data($deptId, $selectedYear, $selectedMonth, $selectedWeek);
+            $deptSummaries = collect();
+        } else {
+            // Load monthly plans across departments so GM modal can filter dynamically if Planned is picked
+            $monthlyPlans = MonthlyPlan::with('annualGoal')
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->orderBy('plan_type', 'desc')
+                ->get();
+
+            $weeklyPlan = null;
+            $tasks = collect();
+            $submission = null;
+            $weeklyReport = null;
+            $lastWeekPerf = [];
+
+            $taskCounts = WeeklyTask::where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->selectRaw('department_id, COUNT(*) as total')
+                ->groupBy('department_id')
+                ->pluck('total', 'department_id');
+
+            $plansByDept = WeeklyPlan::where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->get()
+                ->keyBy('department_id');
+
+            $deptSummaries = $allDepartments->map(function ($d) use ($taskCounts, $plansByDept) {
+                return [
+                    'department' => $d,
+                    'tasks_count' => (int)($taskCounts[$d->id] ?? 0),
+                    'weekly_plan' => $plansByDept->get($d->id),
+                ];
+            });
+        }
+
         $cycleDeadline = function_exists('get_weekly_cycle_deadline')
             ? get_weekly_cycle_deadline($selectedYear, $selectedMonth, max(1, $selectedWeek - 1))
             : null;
@@ -93,9 +125,11 @@ class WeeklyPlanController extends Controller
         return view('weekly.plans', compact(
             'department',
             'weeklyPlan',
+            'weeklyReport',
             'tasks',
             'monthlyPlans',
             'allDepartments',
+            'deptSummaries',
             'selectedYear',
             'selectedMonth',
             'selectedWeek',
@@ -119,9 +153,9 @@ class WeeklyPlanController extends Controller
             'year' => 'required|string',
             'month' => 'required|string',
             'week_number' => 'required|integer|min:1|max:5',
-            'task_type' => 'nullable|in:PLANNED,NEW_TASK',
+            'task_type' => 'nullable|in:PLANNED,NEW_TASK,GM_ADDED',
             'monthly_plan_id' => 'nullable|exists:monthly_plans,id',
-            'plan_type' => 'nullable|in:STRATEGY,OPERATIONAL',
+            'plan_type' => 'nullable|in:STRATEGY,OPERATIONAL,GM_ADDED',
             'task_title' => 'required|string|max:255',
             'task_target' => 'nullable|string',
             'expected_result' => 'nullable|string',
@@ -135,6 +169,10 @@ class WeeklyPlanController extends Controller
         ]);
 
         $taskType = $validated['task_type'] ?? (!empty($validated['monthly_plan_id']) ? 'PLANNED' : 'NEW_TASK');
+        if ($taskType === 'GM_ADDED' && !$user->isGM() && !$user->isSuperAdmin()) {
+            abort(403, 'Only General Management or Administrators can create GM Added tasks.');
+        }
+
         $isStrategyMandatory = kaldis_setting('strategy_field_mandatory', 'true') === 'true';
 
         // Only enforce parent monthly plan if it is a PLANNED task and policy is mandatory
@@ -148,13 +186,17 @@ class WeeklyPlanController extends Controller
             }
         }
 
-        $monthlyPlanId = ($taskType === 'PLANNED') ? ($validated['monthly_plan_id'] ?? null) : null;
+        $monthlyPlanId = ($taskType === 'PLANNED' || $taskType === 'GM_ADDED') ? ($validated['monthly_plan_id'] ?? null) : null;
 
         $monthlyPlan = !empty($monthlyPlanId)
             ? MonthlyPlan::find($monthlyPlanId)
             : null;
 
-        $planType = $monthlyPlan ? $monthlyPlan->plan_type : ($validated['plan_type'] ?? 'OPERATIONAL');
+        if ($taskType === 'GM_ADDED') {
+            $planType = $monthlyPlan ? $monthlyPlan->plan_type : 'GM_ADDED';
+        } else {
+            $planType = $monthlyPlan ? $monthlyPlan->plan_type : ($validated['plan_type'] ?? 'OPERATIONAL');
+        }
         $annualGoalId = $monthlyPlan ? $monthlyPlan->annual_goal_id : null;
 
         $weeklyPlan = WeeklyPlan::firstOrCreate([
@@ -168,6 +210,7 @@ class WeeklyPlanController extends Controller
         ]);
 
         $dod = $validated['definition_of_done'] ?? ($validated['expected_result'] ?? ($validated['task_target'] ?? 'Completed'));
+        $isGmAdded = ($taskType === 'GM_ADDED' || $planType === 'GM_ADDED');
 
         $task = WeeklyTask::create([
             'weekly_plan_id' => $weeklyPlan->id,
@@ -185,11 +228,38 @@ class WeeklyPlanController extends Controller
             'priority' => $validated['priority'] ?? 'MEDIUM',
             'responsible_person' => $validated['responsible_person'] ?? ($validated['assigned_to'] ?? ($user->full_name ?: ($user->username ?: 'Department'))),
             'due_date' => !empty($validated['due_date']) ? $validated['due_date'] : (!empty($validated['deadline_date']) ? $validated['deadline_date'] : null),
-            'approval_status' => 'PENDING',
+            'approval_status' => ($isGmAdded || $user->isGM()) ? 'APPROVED' : 'PENDING',
+            'approved_by' => ($isGmAdded || $user->isGM()) ? $user->id : null,
+            'approved_at' => ($isGmAdded || $user->isGM()) ? now() : null,
             'created_by' => $user->id,
         ]);
 
-        AuditLog::log('CREATE_WEEKLY_TASK', 'weekly_plans', "Created weekly task: {$task->task_title} (Week {$task->week_number})", $task->id);
+        AuditLog::log('CREATE_WEEKLY_TASK', 'weekly_plans', "Created {$taskType} weekly task: {$task->task_title} (Week {$task->week_number})", $task->id);
+
+        if ($isGmAdded) {
+            $dept = Department::find($task->department_id);
+            $deptName = $dept ? $dept->department_name : 'Department';
+            $url = route('weekly.plans', [
+                'department_id' => $task->department_id,
+                'year' => $task->year,
+                'month' => $task->month,
+                'week' => $task->week_number,
+            ]);
+            notify_department_head(
+                (int)$task->department_id,
+                "📌 New GM-Added Weekly Task: " . ($dept->department_code ?? 'DEPT'),
+                "General Management has added a new <b>GM Added</b> task for <b>{$deptName}</b> (Week {$task->week_number}, {$task->month} {$task->year}):\n\n"
+                . "• <b>Task:</b> " . htmlspecialchars($task->task_title, ENT_QUOTES, 'UTF-8') . "\n"
+                . "• <b>Definition of Done:</b> " . htmlspecialchars($task->expected_result, ENT_QUOTES, 'UTF-8'),
+                $url
+            );
+            return redirect()->route('weekly.plans', [
+                'department_id' => $task->department_id,
+                'year' => $task->year,
+                'month' => $task->month,
+                'week' => $task->week_number,
+            ])->with('success', "GM Added weekly task created for {$deptName} (Week {$task->week_number}).");
+        }
 
         // Task created without one-by-one Telegram spamming.
         // Full Weekly Task Schedule with Last Week Performance Report is dispatched when submitted to GM.
@@ -524,17 +594,19 @@ class WeeklyPlanController extends Controller
     public function updateTask(Request $request, $id)
     {
         $user = Auth::user();
-        if (!$user->isSuperAdmin()) {
-            abort(403, 'Permission denied. Only Administrators can edit plans.');
-        }
-
         $task = WeeklyTask::findOrFail($id);
+
+        $canEdit = $user->isSuperAdmin() || ($user->isGM() && ($task->plan_type === 'GM_ADDED' || $task->task_type === 'GM_ADDED' || (int)$task->created_by === (int)$user->id));
+        if (!$canEdit) {
+            abort(403, 'Permission denied. Only Administrators or GM (for GM Added tasks) can edit plans.');
+        }
 
         $validated = $request->validate([
             'task_title' => 'required|string|max:255',
             'expected_result' => 'nullable|string',
             'definition_of_done' => 'nullable|string',
-            'plan_type' => 'nullable|in:STRATEGY,OPERATIONAL',
+            'plan_type' => 'nullable|in:STRATEGY,OPERATIONAL,GM_ADDED',
+            'task_type' => 'nullable|in:PLANNED,NEW_TASK,GM_ADDED',
             'priority' => 'nullable|in:HIGH,MEDIUM,LOW',
             'responsible_person' => 'nullable|string|max:150',
             'due_date' => 'nullable|date',
@@ -557,6 +629,9 @@ class WeeklyPlanController extends Controller
         } elseif (!empty($validated['plan_type'])) {
             $task->plan_type = $validated['plan_type'];
         }
+        if (!empty($validated['task_type'])) {
+            $task->task_type = $validated['task_type'];
+        }
 
         if (!empty($validated['priority'])) {
             $task->priority = $validated['priority'];
@@ -573,14 +648,15 @@ class WeeklyPlanController extends Controller
 
         $task->save();
 
+        $actorTitle = $user->isGM() ? 'GM' : 'Admin';
         AuditLog::log(
-            'ADMIN_UPDATE_WEEKLY_TASK',
+            $user->isGM() ? 'GM_UPDATE_WEEKLY_TASK' : 'ADMIN_UPDATE_WEEKLY_TASK',
             'weekly_plans',
-            "Admin {$user->name} updated weekly task #{$task->id} '{$task->task_title}' (Dept: {$task->department_id})",
+            "{$actorTitle} {$user->name} updated weekly task #{$task->id} '{$task->task_title}' (Dept: {$task->department_id})",
             $task->id
         );
 
-        return back()->with('success', "Weekly task #{$task->id} updated successfully by Administrator.");
+        return back()->with('success', "Weekly task #{$task->id} updated successfully.");
     }
 
     public function destroyTask($id)

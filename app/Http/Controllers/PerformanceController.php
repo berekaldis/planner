@@ -21,73 +21,115 @@ class PerformanceController extends Controller
     public function execution(Request $request)
     {
         $user = Auth::user();
-        $deptId = $request->query('department_id', $user->department_id);
-
-        if (!$user->canAccessAllDepartments() && $user->department_id != $deptId) {
-            $deptId = $user->department_id;
-        }
-
-        if (!$deptId) {
-            $firstDept = Department::where('active', 1)->first();
-            $deptId = $firstDept ? $firstDept->id : 1;
-        }
-
-        $department = Department::findOrFail($deptId);
-
         $selectedYear = $request->query('year', kaldis_setting('current_planning_year', config('kaldis.current_planning_year')));
         $selectedMonth = $request->query('month', kaldis_setting('current_planning_month', config('kaldis.current_planning_month')));
         $selectedWeek = (int)$request->query('week', 1);
-
-        $tasks = WeeklyTask::with(['result.reasonCategory', 'monthlyPlan.annualGoal'])
-            ->where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->where('week_number', $selectedWeek)
-            ->orderBy('plan_type', 'desc')
-            ->orderBy('id')
-            ->get();
-
-        $achievements = WeeklyAchievement::where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->where('week_number', $selectedWeek)
-            ->get();
-
-        $challenges = WeeklyChallenge::where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->where('week_number', $selectedWeek)
-            ->get();
-
-        $submission = Submission::where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->where('week_number', $selectedWeek)
-            ->first();
-
-        $reasonCategories = ReasonCategory::where('is_active', 1)->orderBy('display_order')->get();
-
-        $totalTasks = $tasks->count();
-        $doneTasks = $tasks->filter(fn($t) => $t->result && $t->result->result === 'DONE')->count();
-        $notDoneTasks = $tasks->filter(fn($t) => $t->result && $t->result->result === 'NOT_DONE')->count();
-        $unratedTasks = $totalTasks - ($doneTasks + $notDoneTasks);
-
-        $completionRate = $totalTasks > 0 ? round(($doneTasks / $totalTasks) * 100, 1) : 0;
-
-        // Upcoming week planning data (e.g. Week 1 performance + Week 2 plan combined submission)
         $nextWeek = min(5, $selectedWeek + 1);
-        $nextWeekTasks = WeeklyTask::where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->where('week_number', $nextWeek)
-            ->get();
-        $nextWeekTasksCount = $nextWeekTasks->count();
-        $nextWeekStratCount = $nextWeekTasks->where('plan_type', 'STRATEGY')->count();
-        $nextWeekOpsCount = $nextWeekTasks->where('plan_type', 'OPERATIONAL')->count();
 
-        $allDepartments = $user->canAccessAllDepartments()
-            ? Department::where('active', 1)->orderBy('department_name')->get()
-            : collect([$department]);
+        if ($user->canAccessAllDepartments()) {
+            $allDepartments = Department::where('active', 1)->orderBy('department_name')->get();
+            $requestedDeptId = $request->query('department_id');
+            $deptId = !empty($requestedDeptId) ? (int)$requestedDeptId : null;
+        } else {
+            $deptId = $user->department_id;
+            $allDepartments = Department::where('id', $deptId)->get();
+        }
+
+        $department = $deptId ? Department::findOrFail($deptId) : null;
+
+        if ($department) {
+            $tasks = WeeklyTask::with(['monthlyPlan.annualGoal', 'result'])
+                ->where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->orderBy('plan_type', 'desc')
+                ->orderBy('id')
+                ->get();
+
+            $achievements = WeeklyAchievement::where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->get();
+
+            $challenges = WeeklyChallenge::where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->get();
+
+            $submission = Submission::where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->first();
+
+            $totalTasks = $tasks->count();
+            $doneTasks = $tasks->filter(fn($t) => $t->result && $t->result->result === 'DONE')->count();
+            $notDoneTasks = $tasks->filter(fn($t) => $t->result && $t->result->result === 'NOT_DONE')->count();
+            $unratedTasks = $totalTasks - ($doneTasks + $notDoneTasks);
+            $completionRate = $totalTasks > 0 ? round(($doneTasks / $totalTasks) * 100, 1) : 0;
+
+            $nextWeekTasks = WeeklyTask::where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $nextWeek)
+                ->get();
+            $nextWeekTasksCount = $nextWeekTasks->count();
+            $nextWeekStratCount = $nextWeekTasks->where('plan_type', 'STRATEGY')->count();
+            $nextWeekOpsCount = $nextWeekTasks->where('plan_type', 'OPERATIONAL')->count();
+            $deptSummaries = collect();
+        } else {
+            $tasks = collect();
+            $achievements = collect();
+            $challenges = collect();
+            $submission = null;
+            $totalTasks = 0;
+            $doneTasks = 0;
+            $notDoneTasks = 0;
+            $unratedTasks = 0;
+            $completionRate = 0;
+            $nextWeekTasksCount = 0;
+            $nextWeekStratCount = 0;
+            $nextWeekOpsCount = 0;
+
+            $deptAggs = DB::table('weekly_tasks as wt')
+                ->leftJoin('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
+                ->where('wt.year', $selectedYear)
+                ->where('wt.month', $selectedMonth)
+                ->where('wt.week_number', $selectedWeek)
+                ->select(
+                    'wt.department_id',
+                    DB::raw('COUNT(wt.id) as total'),
+                    DB::raw("SUM(CASE WHEN wtr.result = 'DONE' THEN 1 ELSE 0 END) as done"),
+                    DB::raw("SUM(CASE WHEN wtr.result = 'NOT_DONE' THEN 1 ELSE 0 END) as not_done")
+                )
+                ->groupBy('wt.department_id')
+                ->get()
+                ->keyBy('department_id');
+
+            $deptSubs = Submission::where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->get()
+                ->keyBy('department_id');
+
+            $deptSummaries = $allDepartments->map(function ($d) use ($deptAggs, $deptSubs) {
+                $agg = $deptAggs->get($d->id);
+                $total = (int)($agg->total ?? 0);
+                $done = (int)($agg->done ?? 0);
+                $notDone = (int)($agg->not_done ?? 0);
+                return [
+                    'department' => $d,
+                    'total' => $total,
+                    'done' => $done,
+                    'not_done' => $notDone,
+                    'rate' => $total > 0 ? round(($done / $total) * 100, 1) : 0,
+                    'submission' => $deptSubs->get($d->id),
+                ];
+            });
+        }
 
         $cycleDeadline = function_exists('get_weekly_cycle_deadline')
             ? get_weekly_cycle_deadline($selectedYear, $selectedMonth, $selectedWeek)
@@ -99,7 +141,6 @@ class PerformanceController extends Controller
             'achievements',
             'challenges',
             'submission',
-            'reasonCategories',
             'totalTasks',
             'doneTasks',
             'notDoneTasks',
@@ -110,6 +151,7 @@ class PerformanceController extends Controller
             'nextWeekStratCount',
             'nextWeekOpsCount',
             'allDepartments',
+            'deptSummaries',
             'selectedYear',
             'selectedMonth',
             'selectedWeek',
@@ -128,8 +170,6 @@ class PerformanceController extends Controller
             'status' => 'required',
             'comment' => 'nullable|string',
             'actual_output' => 'nullable|string',
-            'reason_category_id' => 'nullable',
-            'not_done_reason_id' => 'nullable',
             'reason_explanation' => 'required_if:status,NOT DONE,NOT_DONE|nullable|string',
             'not_done_explanation' => 'nullable|string',
             'next_action' => 'required_if:status,NOT DONE,NOT_DONE|nullable|string',
@@ -155,7 +195,6 @@ class PerformanceController extends Controller
             return back()->with('error', $lockMsg);
         }
 
-        $reasonId = $validated['not_done_reason_id'] ?? ($validated['reason_category_id'] ?? null);
         $explanation = $validated['not_done_explanation'] ?? ($validated['reason_explanation'] ?? null);
         $deadline = $validated['expected_completion_date'] ?? ($validated['next_action_deadline'] ?? null);
         $comment = $validated['comment'] ?? ($validated['actual_output'] ?? null);
@@ -171,7 +210,7 @@ class PerformanceController extends Controller
                 'completed_at' => now(),
                 'completed_by' => $user->id,
                 'comment' => $status === 'DONE' ? $comment : null,
-                'not_done_reason_id' => $status === 'NOT_DONE' ? $reasonId : null,
+                'not_done_reason_id' => null,
                 'not_done_explanation' => $status === 'NOT_DONE' ? $explanation : null,
                 'next_action' => $status === 'NOT_DONE' ? ($validated['next_action'] ?? null) : null,
                 'expected_completion_date' => $status === 'NOT_DONE' ? $deadline : null,
@@ -199,22 +238,14 @@ class PerformanceController extends Controller
     public function updateResult(Request $request, $id)
     {
         $user = Auth::user();
-        if (!$user->isSuperAdmin()) {
-            abort(403, 'Permission denied. Only Administrators can edit performance evaluations.');
-        }
-
-        // $id could be either weekly_task_id or weekly_task_result id
-        $taskResult = WeeklyTaskResult::find($id);
-        if (!$taskResult) {
-            $taskResult = WeeklyTaskResult::where('weekly_task_id', $id)->first();
+        if (!$user->isGM() && !$user->isSuperAdmin()) {
+            abort(403, 'Permission denied. Only General Management and Administrators can edit performance evaluations.');
         }
 
         $validated = $request->validate([
             'weekly_task_id' => 'nullable|exists:weekly_tasks,id',
             'result' => 'required|in:DONE,NOT_DONE',
             'comment' => 'nullable|string',
-            'not_done_reason_id' => 'nullable|exists:reason_categories,id',
-            'reason_category_id' => 'nullable|exists:reason_categories,id',
             'not_done_explanation' => 'nullable|string',
             'reason_explanation' => 'nullable|string',
             'next_action' => 'nullable|string',
@@ -222,8 +253,16 @@ class PerformanceController extends Controller
             'next_action_deadline' => 'nullable|date',
         ]);
 
+        // Always look up by weekly_task_id first to prevent ID collision between weekly_tasks and weekly_task_results
+        $taskResult = null;
+        if (!empty($validated['weekly_task_id'])) {
+            $taskResult = WeeklyTaskResult::where('weekly_task_id', $validated['weekly_task_id'])->first();
+        }
+        if (!$taskResult) {
+            $taskResult = WeeklyTaskResult::find($id) ?: WeeklyTaskResult::where('weekly_task_id', $id)->first();
+        }
+
         $status = $validated['result'];
-        $reasonId = $validated['not_done_reason_id'] ?? ($validated['reason_category_id'] ?? null);
         $explanation = $validated['not_done_explanation'] ?? ($validated['reason_explanation'] ?? null);
         $deadline = $validated['expected_completion_date'] ?? ($validated['next_action_deadline'] ?? null);
         $comment = $validated['comment'] ?? null;
@@ -243,7 +282,7 @@ class PerformanceController extends Controller
         $taskResult->result = $status;
         $taskResult->completed_at = now();
         $taskResult->comment = ($status === 'DONE') ? $comment : null;
-        $taskResult->not_done_reason_id = ($status === 'NOT_DONE') ? $reasonId : null;
+        $taskResult->not_done_reason_id = null;
         $taskResult->not_done_explanation = ($status === 'NOT_DONE') ? $explanation : null;
         $taskResult->next_action = ($status === 'NOT_DONE') ? ($validated['next_action'] ?? null) : null;
         $taskResult->expected_completion_date = ($status === 'NOT_DONE') ? $deadline : null;
@@ -286,10 +325,12 @@ class PerformanceController extends Controller
             $report->save();
         }
 
+        $actorTitle = $user->isGM() ? 'General Manager' : 'Administrator';
+        $actorAction = $user->isGM() ? 'GM_UPDATE_PERFORMANCE_RESULT' : 'ADMIN_UPDATE_PERFORMANCE_RESULT';
         AuditLog::log(
-            'ADMIN_UPDATE_PERFORMANCE_RESULT',
+            $actorAction,
             'performance',
-            "Admin {$user->name} updated performance evaluation for task #{$taskResult->weekly_task_id} to {$status}",
+            "{$actorTitle} {$user->name} updated performance evaluation for task #{$taskResult->weekly_task_id} to {$status}",
             $taskResult->id
         );
 
@@ -297,11 +338,11 @@ class PerformanceController extends Controller
             return response()->json([
                 'success' => true,
                 'status' => $status,
-                'message' => "Performance evaluation for task #{$taskResult->weekly_task_id} updated by Admin.",
+                'message' => "Performance evaluation for task #{$taskResult->weekly_task_id} updated by {$actorTitle}.",
             ]);
         }
 
-        return back()->with('success', "Performance evaluation for task #{$taskResult->weekly_task_id} successfully updated by Administrator.");
+        return back()->with('success', "Performance evaluation for task #{$taskResult->weekly_task_id} successfully updated by {$actorTitle}.");
     }
 
     public function saveAchievement(Request $request)
@@ -823,22 +864,19 @@ class PerformanceController extends Controller
         $user = Auth::user();
         $selectedYear = $request->query('year', kaldis_setting('current_planning_year', config('kaldis.current_planning_year')));
         $selectedMonth = $request->query('month', kaldis_setting('current_planning_month', config('kaldis.current_planning_month')));
-        $categoryId = $request->query('category_id');
+        $departmentId = $request->query('department_id');
 
         $query = DB::table('weekly_tasks as wt')
             ->join('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
             ->join('departments as d', 'wt.department_id', '=', 'd.id')
-            ->leftJoin('reason_categories as rc', 'wtr.not_done_reason_id', '=', 'rc.id')
             ->where('wt.year', $selectedYear)
             ->where('wt.month', $selectedMonth)
             ->where('wtr.result', 'NOT_DONE');
 
         if ($user->isDeptHead()) {
             $query->where('wt.department_id', $user->department_id);
-        }
-
-        if ($categoryId) {
-            $query->where('wtr.not_done_reason_id', $categoryId);
+        } elseif (!empty($departmentId)) {
+            $query->where('wt.department_id', (int)$departmentId);
         }
 
         $notDoneList = $query->select(
@@ -849,15 +887,16 @@ class PerformanceController extends Controller
             'wt.responsible_person',
             'd.department_name',
             'd.department_code',
-            'rc.name as category_name',
             'wtr.not_done_explanation as reason_explanation',
             'wtr.next_action',
             'wtr.expected_completion_date as next_action_deadline'
-        )->get();
+        )->orderBy('d.department_name')->orderBy('wt.week_number')->get();
 
-        $categories = ReasonCategory::where('is_active', 1)->orderBy('display_order')->get();
+        $departments = $user->canAccessAllDepartments()
+            ? Department::where('active', 1)->orderBy('department_name')->get()
+            : Department::where('id', $user->department_id)->get();
 
-        return view('performance.not_done', compact('notDoneList', 'categories', 'selectedYear', 'selectedMonth', 'categoryId'));
+        return view('performance.not_done', compact('notDoneList', 'departments', 'selectedYear', 'selectedMonth', 'departmentId'));
     }
 
     public function achievementsFeed(Request $request)

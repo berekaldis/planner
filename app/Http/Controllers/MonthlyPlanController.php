@@ -17,63 +17,96 @@ class MonthlyPlanController extends Controller
     public function index(Request $request)
     {
         $user = Auth::user();
-        $deptId = $request->query('department_id', $user->department_id);
-
-        if (!$user->canAccessAllDepartments() && $user->department_id != $deptId) {
-            $deptId = $user->department_id;
-        }
-
-        if (!$deptId) {
-            $firstDept = Department::where('active', 1)->first();
-            $deptId = $firstDept ? $firstDept->id : 1;
-        }
-
-        $department = Department::findOrFail($deptId);
-
         $selectedYear = $request->query('year', kaldis_setting('current_planning_year', config('kaldis.current_planning_year')));
         $selectedMonth = $request->query('month', kaldis_setting('current_planning_month', config('kaldis.current_planning_month')));
-        $planTypeFilter = $request->query('plan_type'); // 'STRATEGY', 'OPERATIONAL', or null
+        $planTypeFilter = $request->query('plan_type'); // 'STRATEGY', 'OPERATIONAL', 'GM_ADDED', or null
 
-        $query = MonthlyPlan::with(['annualGoal', 'weeklyTasks'])
-            ->where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth);
-
-        if ($planTypeFilter) {
-            $query->where('plan_type', $planTypeFilter);
+        if ($user->canAccessAllDepartments()) {
+            $allDepartments = Department::where('active', 1)->orderBy('department_name')->get();
+            $requestedDeptId = $request->query('department_id');
+            $deptId = !empty($requestedDeptId) ? (int)$requestedDeptId : null;
+        } else {
+            $deptId = $user->department_id;
+            $allDepartments = Department::where('id', $deptId)->get();
         }
 
-        $monthlyPlans = $query->orderBy('plan_type', 'desc')->orderBy('id')->get();
+        $department = $deptId ? Department::findOrFail($deptId) : null;
 
-        // Fetch GM-Activated Annual Goals available for THIS department (or company-wide)
-        $activatedGoals = AnnualGoal::where('year', $selectedYear)
-            ->where('status', 'ACTIVE')
-            ->where(function ($query) use ($deptId) {
-                $query->whereDoesntHave('departments')
-                      ->orWhereHas('departments', function ($q) use ($deptId) {
-                          $q->where('departments.id', $deptId);
-                      });
-            })
-            ->whereHas('monthlyActivations', function ($q) use ($selectedYear, $selectedMonth, $deptId) {
-                $q->where('year', $selectedYear)
-                  ->where('month', $selectedMonth)
-                  ->where(function ($sub) use ($deptId) {
-                      $sub->where('department_id', $deptId)
-                          ->orWhereNull('department_id');
-                  })
-                  ->where('active', 'YES');
-            })
-            ->orderBy('goal_code')
-            ->get();
+        if ($department) {
+            $query = MonthlyPlan::with(['annualGoal', 'weeklyTasks'])
+                ->where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth);
 
-        $allDepartments = $user->canAccessAllDepartments()
-            ? Department::where('active', 1)->orderBy('department_name')->get()
-            : collect([$department]);
+            if ($planTypeFilter) {
+                $query->where('plan_type', $planTypeFilter);
+            }
 
-        $submission = \App\Models\MonthlySubmission::where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->first();
+            $monthlyPlans = $query->orderBy('plan_type', 'desc')->orderBy('id')->get();
+
+            // Fetch GM-Activated Annual Goals available for THIS department (or company-wide)
+            $activatedGoals = AnnualGoal::with('departments')
+                ->where('year', $selectedYear)
+                ->where('status', 'ACTIVE')
+                ->where(function ($query) use ($deptId) {
+                    $query->whereDoesntHave('departments')
+                          ->orWhereHas('departments', function ($q) use ($deptId) {
+                              $q->where('departments.id', $deptId);
+                          });
+                })
+                ->whereHas('monthlyActivations', function ($q) use ($selectedYear, $selectedMonth, $deptId) {
+                    $q->where('year', $selectedYear)
+                      ->where('month', $selectedMonth)
+                      ->where(function ($sub) use ($deptId) {
+                          $sub->where('department_id', $deptId)
+                              ->orWhereNull('department_id');
+                      })
+                      ->where('active', 'YES');
+                })
+                ->orderBy('goal_code')
+                ->get();
+
+            $submission = \App\Models\MonthlySubmission::where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->first();
+
+            $deptSummaries = collect();
+        } else {
+            $monthlyPlans = collect();
+            $submission = null;
+
+            // Load activated goals across departments so GM modal can filter dynamically if needed
+            $activatedGoals = AnnualGoal::with('departments')
+                ->where('year', $selectedYear)
+                ->where('status', 'ACTIVE')
+                ->whereHas('monthlyActivations', function ($q) use ($selectedYear, $selectedMonth) {
+                    $q->where('year', $selectedYear)
+                      ->where('month', $selectedMonth)
+                      ->where('active', 'YES');
+                })
+                ->orderBy('goal_code')
+                ->get();
+
+            $planCounts = MonthlyPlan::where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->selectRaw('department_id, COUNT(*) as total')
+                ->groupBy('department_id')
+                ->pluck('total', 'department_id');
+
+            $subsByDept = \App\Models\MonthlySubmission::where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->get()
+                ->keyBy('department_id');
+
+            $deptSummaries = $allDepartments->map(function ($d) use ($planCounts, $subsByDept) {
+                return [
+                    'department' => $d,
+                    'plans_count' => (int)($planCounts[$d->id] ?? 0),
+                    'submission' => $subsByDept->get($d->id),
+                ];
+            });
+        }
 
         $deadlineInfo = get_monthly_plan_deadline_info($selectedMonth, $selectedYear);
 
@@ -82,6 +115,7 @@ class MonthlyPlanController extends Controller
             'monthlyPlans',
             'activatedGoals',
             'allDepartments',
+            'deptSummaries',
             'selectedYear',
             'selectedMonth',
             'planTypeFilter',
@@ -333,7 +367,7 @@ class MonthlyPlanController extends Controller
             'department_id' => 'required|exists:departments,id',
             'year' => 'required|string',
             'month' => 'required|string',
-            'plan_type' => 'required|in:STRATEGY,OPERATIONAL',
+            'plan_type' => 'required|in:STRATEGY,OPERATIONAL,GM_ADDED',
             'annual_goal_id' => 'nullable|exists:annual_goals,id',
             'title' => 'required|string|max:255',
             'description' => 'nullable|string',
@@ -344,10 +378,22 @@ class MonthlyPlanController extends Controller
             'responsible_person' => 'nullable|string|max:100',
         ]);
 
+        if ($validated['plan_type'] === 'GM_ADDED' && !$user->isGM() && !$user->isSuperAdmin()) {
+            abort(403, 'Only General Management or Administrators can create GM Added plans.');
+        }
+
+        // If GM explicitly adds a plan, ensure GM Added type can be created cleanly and is auto-approved
         $validated['priority'] = $validated['priority'] ?? 'MEDIUM';
         $validated['target_percentage'] = $validated['target_percentage'] ?? 100.00;
         $validated['responsible_person'] = $validated['responsible_person'] ?? ($user->full_name ?: ($user->username ?: 'Department'));
-        $validated['approval_status'] = 'PENDING';
+
+        if ($validated['plan_type'] === 'GM_ADDED' || $user->isGM()) {
+            $validated['approval_status'] = 'APPROVED';
+            $validated['approved_by'] = $user->id;
+            $validated['approved_at'] = now();
+        } else {
+            $validated['approval_status'] = 'PENDING';
+        }
 
         $isStrategyMandatory = kaldis_setting('strategy_field_mandatory', 'true') === 'true';
 
@@ -374,6 +420,8 @@ class MonthlyPlanController extends Controller
             } else {
                 $validated['annual_goal_id'] = null;
             }
+        } elseif ($validated['plan_type'] === 'GM_ADDED') {
+            $validated['annual_goal_id'] = !empty($validated['annual_goal_id']) ? $validated['annual_goal_id'] : null;
         } else {
             $validated['annual_goal_id'] = !empty($validated['annual_goal_id']) ? $validated['annual_goal_id'] : null;
         }
@@ -385,6 +433,30 @@ class MonthlyPlanController extends Controller
 
         AuditLog::log('CREATE_MONTHLY_PLAN', 'monthly_plans', "Created {$plan->plan_type} monthly plan: {$plan->title}", $plan->id);
 
+        if ($plan->plan_type === 'GM_ADDED') {
+            $dept = Department::find($plan->department_id);
+            $deptName = $dept ? $dept->department_name : 'Department';
+            $url = route('monthly.plans', [
+                'department_id' => $plan->department_id,
+                'year' => $plan->year,
+                'month' => $plan->month,
+            ]);
+            notify_department_head(
+                (int)$plan->department_id,
+                "📌 New GM-Added Monthly Plan: " . ($dept->department_code ?? 'DEPT'),
+                "General Management has added a new <b>GM Added</b> monthly plan for <b>{$deptName}</b> ({$plan->month} {$plan->year}):\n\n"
+                . "• <b>Title:</b> " . htmlspecialchars($plan->title, ENT_QUOTES, 'UTF-8') . "\n"
+                . "• <b>Target:</b> " . htmlspecialchars($plan->monthly_target, ENT_QUOTES, 'UTF-8') . "\n"
+                . "• <b>Definition of Done:</b> " . htmlspecialchars($plan->definition_of_done, ENT_QUOTES, 'UTF-8'),
+                $url
+            );
+            return redirect()->route('monthly.plans', [
+                'department_id' => $plan->department_id,
+                'year' => $plan->year,
+                'month' => $plan->month,
+            ])->with('success', "GM Added monthly plan created for {$deptName}.");
+        }
+
         // Monthly plan is drafted without one-by-one Telegram spamming.
         // The consolidated package notification is dispatched to GM & Head when "Submit to GM" is clicked.
         return back()->with('success', 'Monthly plan created successfully. Remember to click "Submit to GM" once your plan package is ready.');
@@ -393,11 +465,12 @@ class MonthlyPlanController extends Controller
     public function update(Request $request, $id)
     {
         $user = Auth::user();
-        if (!$user->isSuperAdmin()) {
-            abort(403, 'Permission denied. Only Administrators can edit plans.');
-        }
-
         $plan = MonthlyPlan::findOrFail($id);
+
+        $canEdit = $user->isSuperAdmin() || ($user->isGM() && ($plan->plan_type === 'GM_ADDED' || (int)$plan->created_by === (int)$user->id));
+        if (!$canEdit) {
+            abort(403, 'Permission denied. Only Administrators or GM (for GM Added plans) can edit plans.');
+        }
 
         $validated = $request->validate([
             'title' => 'required|string|max:255',
@@ -405,7 +478,7 @@ class MonthlyPlanController extends Controller
             'monthly_target' => 'nullable|string',
             'target_description' => 'nullable|string',
             'definition_of_done' => 'required|string',
-            'plan_type' => 'required|in:STRATEGY,OPERATIONAL',
+            'plan_type' => 'required|in:STRATEGY,OPERATIONAL,GM_ADDED',
             'annual_goal_id' => 'nullable|exists:annual_goals,id',
             'priority' => 'nullable|in:HIGH,MEDIUM,LOW',
             'responsible_person' => 'nullable|string|max:100',
@@ -432,14 +505,15 @@ class MonthlyPlanController extends Controller
 
         $plan->save();
 
+        $actorTitle = $user->isGM() ? 'GM' : 'Admin';
         AuditLog::log(
-            'ADMIN_UPDATE_MONTHLY_PLAN',
+            $user->isGM() ? 'GM_UPDATE_MONTHLY_PLAN' : 'ADMIN_UPDATE_MONTHLY_PLAN',
             'monthly_plans',
-            "Admin {$user->name} updated monthly plan #{$plan->id} '{$plan->title}' (Dept: {$plan->department_id})",
+            "{$actorTitle} {$user->name} updated monthly plan #{$plan->id} '{$plan->title}' (Dept: {$plan->department_id})",
             $plan->id
         );
 
-        return back()->with('success', "Monthly plan #{$plan->id} updated successfully by Administrator.");
+        return back()->with('success', "Monthly plan #{$plan->id} updated successfully.");
     }
 
     public function destroy($id)

@@ -1,22 +1,24 @@
 @extends('layouts.app')
 
-@section('title', $department->department_name . ' Workspace')
+@section('title', ($department ? $department->department_name : 'Department') . ' Workspace')
 
 @section('content')
 <!-- Header -->
 <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
-        <h4 class="fw-bold text-dark mb-1">{{ $department->department_name }}</h4>
-        <p class="text-muted small mb-0">Department Planning & Performance Workspace</p>
+        <h4 class="fw-bold text-dark mb-1">{{ $department ? $department->department_name : 'Department Workspace' }}</h4>
+        <p class="text-muted small mb-0">Department Planning &amp; Performance Workspace</p>
     </div>
-    <div class="d-flex gap-2">
-        <a href="{{ route('weekly.performance', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-kaldis btn-sm">
-            <i class="fas fa-clipboard-check me-1"></i> Weekly Performance Sheet
-        </a>
-        <a href="{{ route('weekly.plans', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-outline-secondary btn-sm">
-            <i class="fas fa-plus me-1"></i> Add Weekly Tasks
-        </a>
-    </div>
+    @if($department)
+        <div class="d-flex gap-2">
+            <a href="{{ route('weekly.performance', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-kaldis btn-sm">
+                <i class="fas fa-clipboard-check me-1"></i> Weekly Performance Sheet
+            </a>
+            <a href="{{ route('weekly.plans', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-outline-secondary btn-sm">
+                <i class="fas fa-plus me-1"></i> Add Weekly Tasks
+            </a>
+        </div>
+    @endif
 </div>
 
 <!-- Filters Bar -->
@@ -26,15 +28,16 @@
             <div class="col-md-3">
                 <label class="form-label small text-muted mb-1">Department</label>
                 <select name="department_id" class="form-select form-select-sm" onchange="this.form.submit()">
+                    <option value="" {{ !$department ? 'selected' : '' }}>-- Select Department --</option>
                     @foreach($allDepartments as $d)
-                        <option value="{{ $d->id }}" {{ $department->id == $d->id ? 'selected' : '' }}>
+                        <option value="{{ $d->id }}" {{ ($department && $department->id == $d->id) ? 'selected' : '' }}>
                             {{ $d->department_name }} ({{ $d->department_code }})
                         </option>
                     @endforeach
                 </select>
             </div>
         @else
-            <input type="hidden" name="department_id" value="{{ $department->id }}">
+            <input type="hidden" name="department_id" value="{{ $department->id ?? '' }}">
         @endif
 
         <div class="col-md-3">
@@ -66,6 +69,40 @@
     </form>
 </div>
 
+@if(!$department)
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center">
+            <h6 class="fw-bold mb-0 text-dark">
+                <i class="fas fa-building text-warning me-2"></i> Select a Department Workspace
+            </h6>
+            <span class="badge bg-light text-secondary border">{{ $allDepartments->count() }} Departments (Sorted by Name)</span>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Department</th>
+                        <th>Code</th>
+                        <th class="text-end">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($allDepartments as $dItem)
+                        <tr>
+                            <td><strong class="text-dark">{{ $dItem->department_name }}</strong></td>
+                            <td><span class="badge bg-light text-secondary border">{{ $dItem->department_code }}</span></td>
+                            <td class="text-end">
+                                <a href="{{ route('dashboard.department', ['department_id' => $dItem->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-xs btn-kaldis">
+                                    Open Workspace <i class="fas fa-arrow-right ms-1"></i>
+                                </a>
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+    </div>
+@else
 <!-- Metrics Cards -->
 <div class="row g-3 mb-4">
     <div class="col-md-3">
@@ -146,6 +183,8 @@
                         <td>
                             @if($task->plan_type === 'STRATEGY')
                                 <span class="badge-strategy">Strategy</span>
+                            @elseif($task->plan_type === 'GM_ADDED' || $task->task_type === 'GM_ADDED')
+                                <span class="badge bg-warning-subtle text-dark border border-warning">GM Added</span>
                             @else
                                 <span class="badge-operational">Operational</span>
                             @endif
@@ -186,9 +225,11 @@
         </table>
     </div>
 </div>
+@endif
 @endsection
 
 @section('scripts')
+@if($department)
 <script>
     // Task Doughnut
     const taskCtx = document.getElementById('deptTaskChart').getContext('2d');
@@ -270,4 +311,5 @@
         });
     }
 </script>
+@endif
 @endsection

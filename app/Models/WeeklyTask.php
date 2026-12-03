@@ -89,4 +89,9 @@ class WeeklyTask extends Model
     {
         return $this->responsible_person;
     }
+
+    public function isGmAdded(): bool
+    {
+        return $this->plan_type === 'GM_ADDED' || $this->task_type === 'GM_ADDED';
+    }
 }

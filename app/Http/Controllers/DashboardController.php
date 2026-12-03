@@ -99,7 +99,12 @@ class DashboardController extends Controller
 
         // Enterprise-wide metrics
         $allMonthlyPlansCount = MonthlyPlan::where('year', $selectedYear)->where('month', $selectedMonth)->count();
-        $submittedMonthlyPackagesCount = MonthlySubmission::where('year', $selectedYear)->where('month', $selectedMonth)->where('status', 'SUBMITTED')->count();
+        $submittedMonthlyPackagesCount = MonthlySubmission::where('year', $selectedYear)
+            ->where('month', $selectedMonth)
+            ->where(function ($q) {
+                $q->whereIn('status', ['ON_TIME', 'LATE', 'DELAY_APPROVED', 'SUBMITTED', 'APPROVED'])
+                  ->orWhereNotNull('submitted_at');
+            })->count();
         $submittedWeeklyReportsCount = WeeklyReport::where('year', $selectedYear)->where('month', $selectedMonth)->where('week_number', $selectedWeek)->where('status', 'SUBMITTED')->count();
 
         $allWeeklyTasksCount = WeeklyTask::where('year', $selectedYear)
@@ -123,7 +128,7 @@ class DashboardController extends Controller
             ->get();
 
         $generalManager = \App\Models\User::whereHas('role', fn($r) => $r->whereIn('name', ['gm_management', 'gm']))->first();
-        $departments = Department::where('active', 1)->with('head')->orderBy('id')->get();
+        $departments = Department::where('active', 1)->with('head')->orderBy('department_name')->get();
 
         return view('overview', compact(
             'user',
@@ -372,25 +377,7 @@ class DashboardController extends Controller
             }
         }
 
-        // Root cause breakdown
-        $rootCauses = DB::table('reason_categories as rc')
-            ->leftJoin('weekly_task_results as wtr', function ($join) use ($selectedYear, $selectedMonth) {
-                $join->on('rc.id', '=', 'wtr.not_done_reason_id')
-                    ->where('wtr.result', '=', 'NOT_DONE');
-            })
-            ->leftJoin('weekly_tasks as wt', 'wtr.weekly_task_id', '=', 'wt.id')
-            ->where(function ($q) use ($selectedYear, $selectedMonth, $selectedWeek) {
-                $q->whereNull('wt.id')
-                  ->orWhere(function ($sub) use ($selectedYear, $selectedMonth, $selectedWeek) {
-                      $sub->where('wt.year', $selectedYear)
-                          ->where('wt.month', $selectedMonth)
-                          ->where('wt.week_number', $selectedWeek);
-                  });
-            })
-            ->select('rc.name as category_name', DB::raw('COUNT(wtr.id) as count'))
-            ->groupBy('rc.id', 'rc.name')
-            ->orderByDesc('count')
-            ->get();
+        $rootCauses = collect();
 
         $pendingMonthlyDelays = MonthlySubmission::where('year', $selectedYear)
             ->where('month', $selectedMonth)
@@ -832,46 +819,51 @@ class DashboardController extends Controller
     public function department(Request $request)
     {
         $user = Auth::user();
-        $deptId = $request->query('department_id', $user->department_id);
-
-        if (!$user->canAccessAllDepartments() && $user->department_id != $deptId) {
-            $deptId = $user->department_id;
-        }
-
-        if (!$deptId) {
-            $firstDept = Department::where('active', 1)->first();
-            $deptId = $firstDept ? $firstDept->id : 1;
-        }
-
-        $department = Department::findOrFail($deptId);
-
         $selectedYear = $request->query('year', kaldis_setting('current_planning_year', config('kaldis.current_planning_year')));
         $selectedMonth = $request->query('month', kaldis_setting('current_planning_month', config('kaldis.current_planning_month')));
         $selectedWeek = (int)$request->query('week', 1);
 
-        $monthlyPlans = MonthlyPlan::where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->get();
+        if ($user->canAccessAllDepartments()) {
+            $allDepartments = Department::where('active', 1)->orderBy('department_name')->get();
+            $requestedDeptId = $request->query('department_id');
+            $deptId = !empty($requestedDeptId) ? (int)$requestedDeptId : null;
+        } else {
+            $deptId = $user->department_id;
+            $allDepartments = Department::where('id', $deptId)->get();
+        }
 
-        $strategyCount = $monthlyPlans->where('plan_type', 'STRATEGY')->count();
-        $operationalCount = $monthlyPlans->where('plan_type', 'OPERATIONAL')->count();
+        $department = $deptId ? Department::findOrFail($deptId) : null;
 
-        $weeklyTasks = WeeklyTask::with(['result', 'monthlyPlan'])
-            ->where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->where('week_number', $selectedWeek)
-            ->get();
+        if ($department) {
+            $monthlyPlans = MonthlyPlan::where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->get();
 
-        $weekTotal = $weeklyTasks->count();
-        $weekDone = $weeklyTasks->filter(fn($t) => $t->result && $t->result->result === 'DONE')->count();
-        $weekNotDone = $weeklyTasks->filter(fn($t) => $t->result && $t->result->result === 'NOT_DONE')->count();
-        $weekPending = max(0, $weekTotal - ($weekDone + $weekNotDone));
+            $strategyCount = $monthlyPlans->where('plan_type', 'STRATEGY')->count();
+            $operationalCount = $monthlyPlans->where('plan_type', 'OPERATIONAL')->count();
 
-        $allDepartments = $user->canAccessAllDepartments()
-            ? Department::where('active', 1)->orderBy('department_name')->get()
-            : collect([$department]);
+            $weeklyTasks = WeeklyTask::with(['result', 'monthlyPlan'])
+                ->where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->get();
+
+            $weekTotal = $weeklyTasks->count();
+            $weekDone = $weeklyTasks->filter(fn($t) => $t->result && $t->result->result === 'DONE')->count();
+            $weekNotDone = $weeklyTasks->filter(fn($t) => $t->result && $t->result->result === 'NOT_DONE')->count();
+            $weekPending = max(0, $weekTotal - ($weekDone + $weekNotDone));
+        } else {
+            $monthlyPlans = collect();
+            $strategyCount = 0;
+            $operationalCount = 0;
+            $weeklyTasks = collect();
+            $weekTotal = 0;
+            $weekDone = 0;
+            $weekNotDone = 0;
+            $weekPending = 0;
+        }
 
         return view('dashboard.department', compact(
             'department',

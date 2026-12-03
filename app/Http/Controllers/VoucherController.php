@@ -27,16 +27,21 @@ class VoucherController extends Controller
         }
 
         $user = Auth::user();
-        $deptId = (int)$request->query('department_id', $user->department_id ?: 1);
+        $selectedYear = $request->query('year', kaldis_setting('current_planning_year', config('kaldis.current_planning_year')));
+        $selectedMonth = $request->query('month', kaldis_setting('current_planning_month', config('kaldis.current_planning_month')));
 
-        if (!$user->canAccessAllDepartments() && $user->department_id != $deptId) {
-            $deptId = $user->department_id;
+        if ($user->canAccessAllDepartments()) {
+            $requestedDeptId = $request->query('department_id');
+            if (empty($requestedDeptId)) {
+                return redirect()->route('monthly.plans', ['year' => $selectedYear, 'month' => $selectedMonth])
+                    ->with('info', 'Please select a department first to view its Monthly Plan Voucher.');
+            }
+            $deptId = (int)$requestedDeptId;
+        } else {
+            $deptId = (int)$user->department_id;
         }
 
         $department = Department::with('head')->findOrFail($deptId);
-
-        $selectedYear = $request->query('year', kaldis_setting('current_planning_year', config('kaldis.current_planning_year')));
-        $selectedMonth = $request->query('month', kaldis_setting('current_planning_month', config('kaldis.current_planning_month')));
 
         // Fetch all monthly plans
         $plans = MonthlyPlan::with('annualGoal')
@@ -49,6 +54,7 @@ class VoucherController extends Controller
 
         $strategyPlans = $plans->where('plan_type', 'STRATEGY');
         $operationalPlans = $plans->where('plan_type', 'OPERATIONAL');
+        $gmAddedPlans = $plans->where('plan_type', 'GM_ADDED');
 
         // Fetch Submission record
         $submission = MonthlySubmission::with('submitter')
@@ -57,10 +63,14 @@ class VoucherController extends Controller
             ->where('month', $selectedMonth)
             ->first();
 
-        // Calculate timing status if no submission yet
+        // Calculate timing status
         $timingStatus = 'NOT_SUBMITTED';
-        if ($submission && $submission->submitted_at) {
+        if ($submission && ($submission->isDelayApproved() || $submission->status === 'DELAY_APPROVED')) {
+            $timingStatus = 'DELAY_APPROVED';
+        } elseif ($submission && $submission->submitted_at) {
             $timingStatus = $submission->status ?: 'ON_TIME';
+        } elseif ($submission && in_array($submission->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'APPROVED'])) {
+            $timingStatus = $submission->status === 'SUBMITTED' ? 'ON_TIME' : $submission->status;
         }
 
         $allDepartments = $user->canAccessAllDepartments()
@@ -72,6 +82,7 @@ class VoucherController extends Controller
             'plans',
             'strategyPlans',
             'operationalPlans',
+            'gmAddedPlans',
             'submission',
             'timingStatus',
             'allDepartments',
@@ -90,18 +101,24 @@ class VoucherController extends Controller
         }
 
         $user = Auth::user();
-        $deptId = (int)$request->query('department_id', $user->department_id ?: 1);
-
-        if (!$user->canAccessAllDepartments() && $user->department_id != $deptId) {
-            $deptId = $user->department_id;
-        }
-
-        $department = Department::with('head')->findOrFail($deptId);
-
         $selectedYear = $request->query('year', kaldis_setting('current_planning_year', config('kaldis.current_planning_year')));
         $selectedMonth = $request->query('month', kaldis_setting('current_planning_month', config('kaldis.current_planning_month')));
         $selectedWeek = (int)$request->query('week', 1);
         $voucherType = strtolower($request->query('type', 'performance')) === 'plan' ? 'plan' : 'performance';
+
+        if ($user->canAccessAllDepartments()) {
+            $requestedDeptId = $request->query('department_id');
+            if (empty($requestedDeptId)) {
+                $targetRoute = $voucherType === 'plan' ? 'weekly.plans' : 'weekly.performance';
+                return redirect()->route($targetRoute, ['year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek])
+                    ->with('info', 'Please select a department first to view its Weekly Voucher.');
+            }
+            $deptId = (int)$requestedDeptId;
+        } else {
+            $deptId = (int)$user->department_id;
+        }
+
+        $department = Department::with('head')->findOrFail($deptId);
 
         // Fetch Weekly Report and Submission
         $report = WeeklyReport::with('submitter')
@@ -118,8 +135,8 @@ class VoucherController extends Controller
             ->where('week_number', $selectedWeek)
             ->first();
 
-        // Tasks list with results and root causes
-        $tasks = WeeklyTask::with(['monthlyPlan.annualGoal', 'result.reasonCategory'])
+        // Tasks list with results
+        $tasks = WeeklyTask::with(['monthlyPlan.annualGoal', 'result'])
             ->where('department_id', $deptId)
             ->where('year', $selectedYear)
             ->where('month', $selectedMonth)
@@ -146,11 +163,23 @@ class VoucherController extends Controller
         $completionPct = $totalTasks > 0 ? round(($doneTasks / $totalTasks) * 100, 1) : 0;
 
         // Timing status
+        $weeklyPlan = \App\Models\WeeklyPlan::where('department_id', $deptId)
+            ->where('year', $selectedYear)
+            ->where('month', $selectedMonth)
+            ->where('week_number', $selectedWeek)
+            ->first();
+
         $timingStatus = 'NOT_SUBMITTED';
-        if ($submission && $submission->submitted_at) {
-            $timingStatus = $submission->status;
+        if (($submission && ($submission->isDelayApproved() || $submission->status === 'DELAY_APPROVED'))
+            || ($report && ($report->isDelayApproved() || $report->submission_status === 'DELAY_APPROVED'))
+            || ($weeklyPlan && ($weeklyPlan->isDelayApproved() || $weeklyPlan->submission_status === 'DELAY_APPROVED'))) {
+            $timingStatus = 'DELAY_APPROVED';
+        } elseif ($submission && $submission->submitted_at) {
+            $timingStatus = $submission->status ?: 'ON_TIME';
         } elseif ($report && $report->submitted_at) {
-            $timingStatus = $report->submission_status;
+            $timingStatus = $report->submission_status ?: 'ON_TIME';
+        } elseif ($weeklyPlan && ($weeklyPlan->status === 'SUBMITTED' || !empty($weeklyPlan->submitted_at))) {
+            $timingStatus = $weeklyPlan->submission_status ?: 'ON_TIME';
         }
 
         $allDepartments = $user->canAccessAllDepartments()
@@ -187,20 +216,25 @@ class VoucherController extends Controller
         }
 
         $user = Auth::user();
-        $deptId = (int)$request->query('department_id', $user->department_id ?: 1);
-
-        if (!$user->canAccessAllDepartments() && $user->department_id != $deptId) {
-            $deptId = $user->department_id;
-        }
-
-        $department = Department::with('head')->findOrFail($deptId);
-
         $selectedYear = $request->query('year', kaldis_setting('current_planning_year', config('kaldis.current_planning_year')));
         $quarters = get_ethiopian_quarters();
         $selectedQuarter = $request->query('quarter', get_current_planning_quarter());
         if (!array_key_exists($selectedQuarter, $quarters)) {
             $selectedQuarter = 'Q1';
         }
+
+        if ($user->canAccessAllDepartments()) {
+            $requestedDeptId = $request->query('department_id');
+            if (empty($requestedDeptId)) {
+                return redirect()->route('performance.quarterly', ['year' => $selectedYear, 'quarter' => $selectedQuarter])
+                    ->with('info', 'Please select a department first to view its Quarterly Voucher.');
+            }
+            $deptId = (int)$requestedDeptId;
+        } else {
+            $deptId = (int)$user->department_id;
+        }
+
+        $department = Department::with('head')->findOrFail($deptId);
         $quarterInfo = $quarters[$selectedQuarter];
         $quarterMonths = $quarterInfo['months'];
 

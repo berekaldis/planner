@@ -92,4 +92,9 @@ class MonthlyPlan extends Model
     {
         return $this->plan_type === 'OPERATIONAL';
     }
+
+    public function isGmAdded(): bool
+    {
+        return $this->plan_type === 'GM_ADDED';
+    }
 }

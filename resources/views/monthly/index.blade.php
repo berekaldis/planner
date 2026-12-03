@@ -1,33 +1,36 @@
 @extends('layouts.app')
 
-@section('title', 'Monthly Plans - ' . $department->department_name)
+@section('title', 'Monthly Plans' . ($department ? ' - ' . $department->department_name : ' - All Departments'))
 
 @section('content')
 <!-- Header -->
 <div class="d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-2 mb-4">
     <div>
         <h4 class="fw-bold text-dark mb-1">Monthly Plans</h4>
-        <p class="text-muted small mb-0">{{ $department->department_name }} &bull; {{ $selectedMonth }} {{ $selectedYear }}</p>
+        <p class="text-muted small mb-0">{{ $department ? $department->department_name : 'All Departments' }} &bull; {{ $selectedMonth }} {{ $selectedYear }}</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-        @if(kaldis_setting('voucher_enabled', 'true') === 'true')
+        @if($department && kaldis_setting('voucher_enabled', 'true') === 'true')
             <a href="{{ route('monthly.voucher', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth]) }}" class="btn btn-outline-dark btn-sm" target="_blank" title="Open Official Monthly Plan Voucher">
                 <i class="fas fa-file-invoice me-1"></i> View Official Voucher
             </a>
         @endif
-        <button type="button" class="btn {{ $submission ? 'btn-outline-success' : 'btn-success' }} btn-sm" data-bs-toggle="modal" data-bs-target="#submitPackageModal">
-            <i class="fas {{ $submission ? 'fa-redo' : 'fa-paper-plane' }} me-1"></i> {{ $submission ? 'Re-Submit to GM' : 'Submit to GM' }}
-        </button>
+        @if($department)
+            <button type="button" class="btn {{ $submission ? 'btn-outline-success' : 'btn-success' }} btn-sm" data-bs-toggle="modal" data-bs-target="#submitPackageModal">
+                <i class="fas {{ $submission ? 'fa-redo' : 'fa-paper-plane' }} me-1"></i> {{ $submission ? 'Re-Submit to GM' : 'Submit to GM' }}
+            </button>
+        @endif
         <button type="button" class="btn btn-kaldis btn-sm" data-bs-toggle="modal" data-bs-target="#createMonthlyPlanModal">
-            <i class="fas fa-plus-circle me-1"></i> Add Task
+            <i class="fas fa-plus-circle me-1"></i> {{ auth()->user()->isGM() ? 'Add GM Plan' : 'Add Task' }}
         </button>
-        <a href="{{ route('weekly.plans', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth]) }}" class="btn btn-outline-secondary btn-sm">
+        <a href="{{ route('weekly.plans', array_filter(['department_id' => $department?->id, 'year' => $selectedYear, 'month' => $selectedMonth])) }}" class="btn btn-outline-secondary btn-sm">
             <i class="fas fa-arrow-right me-1"></i> Go to Weekly Plans
         </a>
     </div>
 </div>
 
 <!-- Monthly Submission Status Banner -->
+@if($department)
 @if($submission && ($submission->isDelayApproved() || $submission->status === 'DELAY_APPROVED'))
     <div class="alert alert-info border-0 shadow-sm d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
         <div>
@@ -100,7 +103,7 @@
     </div>
 @endif
 
-@if($submission && !empty($submission->gm_feedback))
+@if($department && $submission && !empty($submission->gm_feedback))
     <div class="card border-primary mb-4 shadow-sm">
         <div class="card-header bg-primary text-white py-2 d-flex justify-content-between align-items-center">
             <span class="fw-bold small"><i class="fas fa-comment-dots me-1"></i> Executive Review Comments from General Manager</span>
@@ -111,6 +114,7 @@
         </div>
     </div>
 @endif
+@endif
 
 <!-- Filters Bar -->
 <div class="filter-bar">
@@ -119,15 +123,16 @@
             <div class="col-md-3">
                 <label class="form-label small text-muted mb-1">Department</label>
                 <select name="department_id" class="form-select form-select-sm" onchange="this.form.submit()">
+                    <option value="" {{ !$department ? 'selected' : '' }}>-- Select Department --</option>
                     @foreach($allDepartments as $d)
-                        <option value="{{ $d->id }}" {{ $department->id == $d->id ? 'selected' : '' }}>
+                        <option value="{{ $d->id }}" {{ ($department && $department->id == $d->id) ? 'selected' : '' }}>
                             {{ $d->department_name }} ({{ $d->department_code }})
                         </option>
                     @endforeach
                 </select>
             </div>
         @else
-            <input type="hidden" name="department_id" value="{{ $department->id }}">
+            <input type="hidden" name="department_id" value="{{ $department->id ?? '' }}">
         @endif
 
         <div class="col-md-3">
@@ -155,6 +160,58 @@
     </form>
 </div>
 
+@if(!$department)
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white py-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <h6 class="fw-bold mb-0 text-dark">
+                <i class="fas fa-building text-warning me-2"></i> Select a Department — {{ $selectedMonth }} {{ $selectedYear }}
+            </h6>
+            <div class="d-flex align-items-center gap-2">
+                <span class="badge bg-light text-secondary border">{{ $allDepartments->count() }} Departments (Sorted by Name)</span>
+                <button type="button" class="btn btn-xs btn-kaldis" data-bs-toggle="modal" data-bs-target="#createMonthlyPlanModal">
+                    <i class="fas fa-plus-circle me-1"></i> {{ auth()->user()->isGM() ? 'Add GM Plan for Department' : 'Add Plan' }}
+                </button>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Department</th>
+                        <th class="text-center">Plans Count</th>
+                        <th class="text-center">Submission Status</th>
+                        <th class="text-end">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($deptSummaries as $ds)
+                        @php
+                            $dItem = $ds['department'];
+                            $dSub = $ds['submission'];
+                        @endphp
+                        <tr>
+                            <td>
+                                <strong class="text-dark">{{ $dItem->department_name }}</strong>
+                                <span class="badge bg-light text-secondary border ms-1">{{ $dItem->department_code }}</span>
+                            </td>
+                            <td class="text-center">
+                                <span class="badge bg-dark-subtle text-dark">{{ $ds['plans_count'] }}</span>
+                            </td>
+                            <td class="text-center">
+                                {!! format_submission_status_badge($dSub->status ?? null, $dSub->delay_status ?? null, $dSub->delay_reason ?? null) !!}
+                            </td>
+                            <td class="text-end">
+                                <a href="{{ route('monthly.plans', ['department_id' => $dItem->id, 'year' => $selectedYear, 'month' => $selectedMonth]) }}" class="btn btn-xs btn-kaldis">
+                                    Open Plans <i class="fas fa-arrow-right ms-1"></i>
+                                </a>
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+    </div>
+@else
 @php
     $isReviewer = auth()->user()->isGM() || auth()->user()->isSuperAdmin();
     $pendingPlansCount = $monthlyPlans->where('approval_status', '!=', 'APPROVED')->count();
@@ -192,6 +249,7 @@
                 <a href="{{ route('monthly.plans', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth]) }}" class="btn btn-xs btn-outline-secondary {{ empty($planTypeFilter) ? 'active' : '' }}">All</a>
                 <a href="{{ route('monthly.plans', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'plan_type' => 'STRATEGY']) }}" class="btn btn-xs btn-outline-secondary {{ $planTypeFilter === 'STRATEGY' ? 'active' : '' }}">Strategy</a>
                 <a href="{{ route('monthly.plans', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'plan_type' => 'OPERATIONAL']) }}" class="btn btn-xs btn-outline-secondary {{ $planTypeFilter === 'OPERATIONAL' ? 'active' : '' }}">Operational</a>
+                <a href="{{ route('monthly.plans', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'plan_type' => 'GM_ADDED']) }}" class="btn btn-xs btn-outline-secondary {{ $planTypeFilter === 'GM_ADDED' ? 'active' : '' }}">GM Added</a>
             </div>
         </div>
     </div>
@@ -225,6 +283,8 @@
                         <td>
                             @if($plan->plan_type === 'STRATEGY')
                                 <span class="badge-strategy">Strategy</span>
+                            @elseif($plan->plan_type === 'GM_ADDED')
+                                <span class="badge bg-warning-subtle text-dark border border-warning"><i class="fas fa-user-tie text-warning me-1"></i>GM Added</span>
                             @else
                                 <span class="badge-operational">Operational</span>
                             @endif
@@ -273,7 +333,7 @@
                         </td>
                         <td class="text-end">
                             <div class="d-inline-flex align-items-center gap-1">
-                                @if(auth()->user()->isSuperAdmin())
+                                @if(auth()->user()->isSuperAdmin() || (auth()->user()->isGM() && ($plan->plan_type === 'GM_ADDED' || $plan->created_by === auth()->id())))
                                     <button type="button" class="btn btn-xs btn-outline-primary py-0.5 px-1.5" 
                                             onclick="openEditMonthlyPlanModal({{ json_encode([
                                                 'id' => $plan->id,
@@ -286,7 +346,7 @@
                                                 'responsible_person' => $plan->responsible_person,
                                                 'description' => $plan->description,
                                             ]) }})" 
-                                            title="Admin: Edit Monthly Plan">
+                                            title="Edit Monthly Plan">
                                         <i class="fas fa-edit"></i>
                                     </button>
                                 @endif
@@ -344,6 +404,7 @@
         <div id="bulkApprovePlansInputs"></div>
     </form>
 @endif
+@endif
 
 <!-- Modal: Create Monthly Plan -->
 <div class="modal fade" id="createMonthlyPlanModal" tabindex="-1" aria-hidden="true">
@@ -360,43 +421,59 @@
                 </div>
 
                 <div class="modal-body p-4">
-                    @if(auth()->user()->canAccessAllDepartments() && isset($allDepartments) && $allDepartments->count() > 1)
+                    @if(auth()->user()->canAccessAllDepartments() && isset($allDepartments))
                         <div class="mb-3">
                             <label class="form-label small fw-bold text-secondary text-uppercase">Target Department <span class="text-danger">*</span></label>
-                            <select name="department_id" class="form-select" required>
+                            <select name="department_id" id="createMonthlyPlanDepartmentSelect" class="form-select" required onchange="filterModalAnnualGoals()">
+                                <option value="" {{ !$department ? 'selected' : '' }}>-- Select Department --</option>
                                 @foreach($allDepartments as $d)
-                                    <option value="{{ $d->id }}" {{ $department->id == $d->id ? 'selected' : '' }}>
+                                    <option value="{{ $d->id }}" {{ ($department && $department->id == $d->id) ? 'selected' : '' }}>
                                         {{ $d->department_name }} ({{ $d->department_code }})
                                     </option>
                                 @endforeach
                             </select>
                         </div>
                     @else
-                        <input type="hidden" name="department_id" value="{{ $department->id }}">
+                        <input type="hidden" name="department_id" id="createMonthlyPlanDepartmentSelect" value="{{ $department->id ?? '' }}">
                     @endif
 
                     <!-- Step 1: Select Plan Type -->
+                    @php
+                        $canAssignGmAdded = auth()->user()->isGM() || auth()->user()->isSuperAdmin();
+                        $defaultGmAdded = auth()->user()->isGM();
+                    @endphp
                     <div class="mb-3">
                         <label class="form-label small fw-bold text-secondary text-uppercase">Plan Type <span class="text-danger">*</span></label>
                         <div class="row g-2">
-                            <div class="col-md-6">
+                            <div class="{{ $canAssignGmAdded ? 'col-md-4' : 'col-md-6' }}">
                                 <div class="form-check p-2.5 border rounded-3 bg-light">
-                                    <input class="form-check-input" type="radio" name="plan_type" id="typeStrategy" value="STRATEGY" checked onchange="togglePlanType()">
+                                    <input class="form-check-input" type="radio" name="plan_type" id="typeStrategy" value="STRATEGY" {{ !$defaultGmAdded ? 'checked' : '' }} onchange="togglePlanType()">
                                     <label class="form-check-label fw-semibold text-primary" for="typeStrategy">
                                         <i class="fas fa-chess-knight me-1"></i> STRATEGY PLAN
                                     </label>
                                     <div class="small text-muted" style="font-size: 0.75rem;">Linked to GM-activated Annual Strategy Goal</div>
                                 </div>
                             </div>
-                            <div class="col-md-6">
+                            <div class="{{ $canAssignGmAdded ? 'col-md-4' : 'col-md-6' }}">
                                 <div class="form-check p-2.5 border rounded-3 bg-light">
                                     <input class="form-check-input" type="radio" name="plan_type" id="typeOperational" value="OPERATIONAL" onchange="togglePlanType()">
                                     <label class="form-check-label fw-semibold text-info" for="typeOperational">
                                         <i class="fas fa-cogs me-1"></i> OPERATIONAL PLAN
                                     </label>
-                                    <div class="small text-muted" style="font-size: 0.75rem;">Department routine & maintenance tasks</div>
+                                    <div class="small text-muted" style="font-size: 0.75rem;">Department routine &amp; maintenance tasks</div>
                                 </div>
                             </div>
+                            @if($canAssignGmAdded)
+                                <div class="col-md-4">
+                                    <div class="form-check p-2.5 border rounded-3 bg-warning-subtle border-warning">
+                                        <input class="form-check-input" type="radio" name="plan_type" id="typeGmAdded" value="GM_ADDED" {{ $defaultGmAdded ? 'checked' : '' }} onchange="togglePlanType()">
+                                        <label class="form-check-label fw-semibold text-dark" for="typeGmAdded">
+                                            <i class="fas fa-user-tie text-warning me-1"></i> GM ADDED
+                                        </label>
+                                        <div class="small text-muted" style="font-size: 0.75rem;">Direct directive assigned by GM</div>
+                                    </div>
+                                </div>
+                            @endif
                         </div>
                     </div>
 
@@ -415,7 +492,7 @@
                         </label>
                         @if($activatedGoals->isEmpty())
                             <div class="alert alert-warning py-2 px-3 small border-0 rounded-3">
-                                <i class="fas fa-exclamation-triangle me-1"></i> No GM-activated strategic goals found for <strong>{{ $department->department_name }}</strong> in <strong>{{ $selectedMonth }} {{ $selectedYear }}</strong>.
+                                <i class="fas fa-exclamation-triangle me-1"></i> No GM-activated strategic goals found for <strong>{{ $department->department_name ?? 'this period' }}</strong> in <strong>{{ $selectedMonth }} {{ $selectedYear }}</strong>.
                                 @if($isStratMandatory)
                                     @if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
                                         <a href="{{ route('strategy.activation', ['year' => $selectedYear, 'month' => $selectedMonth]) }}" class="alert-link ms-1">Activate goals here &rarr;</a>
@@ -430,7 +507,11 @@
                             <select name="annual_goal_id" id="annualGoalSelect" class="form-select" data-no-search="true" onchange="autoFillStrategyGoal()">
                                 <option value="">-- Choose Activated Annual Goal {{ $isStratMandatory ? '' : '(Optional)' }} --</option>
                                 @foreach($activatedGoals as $ag)
+                                    @php
+                                        $agDeptIds = $ag->departments->pluck('id')->push($ag->responsible_department_id)->filter()->unique()->implode(',');
+                                    @endphp
                                     <option value="{{ $ag->id }}" 
+                                            data-dept-ids="{{ $agDeptIds }}"
                                             data-title="{{ e($ag->goal_title) }}" 
                                             data-dod="{{ e($ag->definition_of_done) }}" 
                                             data-target="{{ e($ag->target_description) }}">
@@ -493,6 +574,7 @@
     </div>
 </div>
 
+@if($department)
 <!-- Modal: Submit Monthly Plan Package -->
 <div class="modal fade" id="submitPackageModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog">
@@ -530,6 +612,10 @@
                             <span class="text-muted">Operational Plans:</span>
                             <span class="badge bg-info text-dark">{{ $monthlyPlans->where('plan_type', 'OPERATIONAL')->count() }}</span>
                         </div>
+                        <div class="d-flex justify-content-between mb-1 small">
+                            <span class="text-muted">GM Added Plans:</span>
+                            <span class="badge bg-warning text-dark">{{ $monthlyPlans->where('plan_type', 'GM_ADDED')->count() }}</span>
+                        </div>
                         <div class="d-flex justify-content-between small pt-1 border-top mt-1">
                             <span class="text-muted">Submission Deadline:</span>
                             <span class="text-secondary fw-semibold">{{ $deadlineInfo['deadline_formatted'] ?? 'Day 26 of Preceding Month (17:00)' }}</span>
@@ -554,32 +640,6 @@
                     <button type="submit" class="btn btn-sm btn-success" {{ $monthlyPlans->isEmpty() ? 'disabled' : '' }}>
                         <i class="fas fa-check-circle me-1"></i> Transmit Package to GM
                     </button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
-<!-- Modal: Decline Monthly Plan (GM Action) -->
-<div class="modal fade" id="declineMonthlyPlanModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog">
-        <div class="modal-content border-0 shadow">
-            <form method="POST" id="declineMonthlyPlanForm" action="">
-                @csrf
-                <div class="modal-header bg-light">
-                    <h5 class="modal-title fw-bold text-dark fs-6">Decline Monthly Plan</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body p-4">
-                    <p class="text-secondary small mb-3">Please specify the reason for declining this plan:</p>
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold text-secondary">Why are you declining this plan? <span class="text-danger">*</span></label>
-                        <textarea name="decline_reason" id="monthlyDeclineReasonInput" class="form-control" rows="3" placeholder="Provide reason or required changes..." required></textarea>
-                    </div>
-                </div>
-                <div class="modal-footer bg-light">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-sm btn-danger fw-semibold">Decline Plan</button>
                 </div>
             </form>
         </div>
@@ -647,32 +707,7 @@
         </div>
     </div>
 </div>
-
-<!-- Modal: Decline Monthly Plan (GM Action) -->
-<div class="modal fade" id="declineMonthlyPlanModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog">
-        <div class="modal-content border-0 shadow">
-            <form method="POST" id="declineMonthlyPlanForm" action="">
-                @csrf
-                <div class="modal-header bg-light">
-                    <h5 class="modal-title fw-bold text-dark fs-6">Decline Monthly Plan</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body p-4">
-                    <p class="text-secondary small mb-3">Please specify the reason for declining this plan:</p>
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold text-secondary">Why are you declining this plan? <span class="text-danger">*</span></label>
-                        <textarea name="decline_reason" id="monthlyDeclineReasonInput" class="form-control" rows="3" placeholder="Provide reason or required changes..." required></textarea>
-                    </div>
-                </div>
-                <div class="modal-footer bg-light">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-sm btn-danger fw-semibold">Decline Plan</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
+@endif
 
 <!-- Modal: GM Item Comment (GM Granular Inline Feedback) -->
 <div class="modal fade" id="gmCommentMonthlyModal" tabindex="-1" aria-hidden="true">
@@ -705,8 +740,8 @@
     </div>
 </div>
 
-@if(auth()->user()->isSuperAdmin())
-<!-- Modal: Admin Edit Monthly Plan -->
+@if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
+<!-- Modal: Admin/GM Edit Monthly Plan -->
 <div class="modal fade" id="editMonthlyPlanModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg">
         <div class="modal-content border-0 shadow">
@@ -715,14 +750,14 @@
                 @method('PUT')
                 <div class="modal-header bg-primary text-white">
                     <h5 class="modal-title fw-bold fs-6">
-                        <i class="fas fa-edit me-2"></i> Edit Monthly Plan (Admin Control)
+                        <i class="fas fa-edit me-2"></i> Edit Monthly Plan
                     </h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body p-4">
                     <div class="alert alert-info py-2 px-3 small mb-3 border-0">
                         <i class="fas fa-shield-halved me-1"></i>
-                        <strong>Administrator Permission:</strong> As an Administrator, you can modify monthly plan titles, targets, strategic linkages, and definitions of done.
+                        <strong>{{ auth()->user()->isSuperAdmin() ? 'Administrator Permission' : 'GM Permission' }}:</strong> Modify monthly plan titles, targets, strategic linkages, and definitions of done.
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-bold text-secondary text-uppercase">Plan Title <span class="text-danger">*</span></label>
@@ -734,6 +769,7 @@
                             <select name="plan_type" id="editPlanType" class="form-select" onchange="toggleEditPlanType(this.value)">
                                 <option value="OPERATIONAL">OPERATIONAL</option>
                                 <option value="STRATEGY">STRATEGY</option>
+                                <option value="GM_ADDED">GM ADDED</option>
                             </select>
                         </div>
                         <div class="col-md-6">
@@ -792,16 +828,44 @@
 <script>
     setupLiveSearch('monthlyPlanSearchInput', 'monthlyPlansTable');
 
+    function filterModalAnnualGoals() {
+        const deptSelect = document.getElementById('createMonthlyPlanDepartmentSelect');
+        const goalSelect = document.getElementById('annualGoalSelect');
+        if (!goalSelect || !deptSelect) return;
+
+        const selectedDeptId = deptSelect.value;
+        Array.from(goalSelect.options).forEach(opt => {
+            if (!opt.value) {
+                opt.hidden = false;
+                opt.disabled = false;
+                return;
+            }
+            const deptIdsAttr = opt.getAttribute('data-dept-ids') || '';
+            const deptList = deptIdsAttr ? deptIdsAttr.split(',') : [];
+            const match = !selectedDeptId || deptList.includes(selectedDeptId);
+            opt.hidden = !match;
+            opt.disabled = !match;
+        });
+
+        if (goalSelect.selectedIndex > 0 && goalSelect.options[goalSelect.selectedIndex].disabled) {
+            goalSelect.value = '';
+        }
+        togglePlanType();
+    }
+
     function togglePlanType() {
-        const isStrategy = document.getElementById('typeStrategy').checked;
+        const strategyRadio = document.getElementById('typeStrategy');
+        const isStrategy = strategyRadio ? strategyRadio.checked : false;
         const section = document.getElementById('strategyGoalSection');
         const goalSelect = document.getElementById('annualGoalSelect');
-        
+        const isStratMandatory = {{ $isStratMandatory ? 'true' : 'false' }};
+        const hasVisibleGoals = goalSelect && Array.from(goalSelect.options).some(opt => opt.value && !opt.disabled);
+
         if (isStrategy) {
-            section.style.display = 'block';
-            if (goalSelect) goalSelect.required = true;
+            if (section) section.style.display = 'block';
+            if (goalSelect) goalSelect.required = isStratMandatory && hasVisibleGoals;
         } else {
-            section.style.display = 'none';
+            if (section) section.style.display = 'none';
             if (goalSelect) {
                 goalSelect.required = false;
                 goalSelect.value = '';
@@ -868,7 +932,7 @@
     function openEditMonthlyPlanModal(data) {
         const form = document.getElementById('editMonthlyPlanForm');
         if (!form) return;
-        form.action = "/monthly/plans/" + data.id;
+        form.action = "{{ url('/monthly/plans') }}/" + data.id;
         document.getElementById('editPlanTitle').value = data.title || '';
         document.getElementById('editPlanType').value = data.plan_type || 'OPERATIONAL';
         document.getElementById('editPlanPriority').value = data.priority || 'MEDIUM';
@@ -940,12 +1004,12 @@
     }
 
     document.addEventListener('DOMContentLoaded', function() {
-        togglePlanType();
+        filterModalAnnualGoals();
         initPlanBulkSelection();
         const createModal = document.getElementById('createMonthlyPlanModal');
         if (createModal) {
             createModal.addEventListener('shown.bs.modal', function () {
-                togglePlanType();
+                filterModalAnnualGoals();
                 const dodInput = document.getElementById('dodInput');
                 if (dodInput) {
                     dodInput.value = '';
@@ -961,7 +1025,7 @@
                 const form = createModal.querySelector('form');
                 if (form) {
                     form.reset();
-                    togglePlanType();
+                    filterModalAnnualGoals();
                 }
                 const dodInput = document.getElementById('dodInput');
                 if (dodInput) {

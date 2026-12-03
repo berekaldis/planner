@@ -607,7 +607,7 @@
         <a href="{{ route('performance.not_done') }}" class="card p-3 border-0 shadow-sm text-decoration-none text-dark h-100 bg-white hover-shadow transition">
             <div class="d-flex align-items-center gap-2 mb-1">
                 <i class="fas fa-triangle-exclamation text-danger fs-5"></i>
-                <strong class="small">Root Cause Log</strong>
+                <strong class="small">Not Done Log</strong>
             </div>
             <p class="small text-muted mb-0">Missed targets &amp; next actions &rarr;</p>
         </a>

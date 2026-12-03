@@ -1,24 +1,26 @@
 @extends('layouts.app')
 
-@section('title', 'Weekly Performance Sheet - ' . $department->department_name)
+@section('title', 'Weekly Performance Sheet - ' . ($department ? $department->department_name : 'Select Department'))
 
 @section('content')
 <!-- Header -->
 <div class="d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-2 mb-4">
     <div>
         <h4 class="fw-bold text-dark mb-1">Weekly Performance Execution</h4>
-        <p class="text-muted small mb-0">{{ $department->department_name }} &bull; Week {{ $selectedWeek }} ({{ $selectedMonth }} {{ $selectedYear }})</p>
+        <p class="text-muted small mb-0">{{ $department ? $department->department_name : 'Select a Department' }} &bull; Week {{ $selectedWeek }} ({{ $selectedMonth }} {{ $selectedYear }})</p>
     </div>
-    <div class="d-flex flex-wrap gap-2">
-        @if(kaldis_setting('voucher_enabled', 'true') === 'true')
-            <a href="{{ route('weekly.voucher', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-outline-dark btn-sm" target="_blank" title="Open Official Voucher in new tab">
-                <i class="fas fa-file-invoice me-1"></i> View Official Voucher
+    @if($department)
+        <div class="d-flex flex-wrap gap-2">
+            @if(kaldis_setting('voucher_enabled', 'true') === 'true')
+                <a href="{{ route('weekly.voucher', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-outline-dark btn-sm" target="_blank" title="Open Official Voucher in new tab">
+                    <i class="fas fa-file-invoice me-1"></i> View Official Voucher
+                </a>
+            @endif
+            <a href="{{ route('weekly.plans', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-outline-secondary btn-sm">
+                <i class="fas fa-tasks me-1"></i> Edit Planned Tasks
             </a>
-        @endif
-        <a href="{{ route('weekly.plans', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-outline-secondary btn-sm">
-            <i class="fas fa-tasks me-1"></i> Edit Planned Tasks
-        </a>
-    </div>
+        </div>
+    @endif
 </div>
 
 <!-- Filters Bar -->
@@ -28,14 +30,15 @@
             <div class="col-md-3">
                 <label class="form-label small text-muted mb-1">Department</label>
                 <select name="department_id" class="form-select form-select-sm" onchange="this.form.submit()">
+                    <option value="" {{ !$department ? 'selected' : '' }}>-- Select Department --</option>
                     @foreach($allDepartments as $d)
-                        <option value="{{ $d->id }}" {{ $department->id == $d->id ? 'selected' : '' }}>
+                        <option value="{{ $d->id }}" {{ ($department && $department->id == $d->id) ? 'selected' : '' }}>
                             {{ $d->department_name }} ({{ $d->department_code }})
                         </option>
                     @endforeach
                 </select>
             </div>
-        @else
+        @elseif($department)
             <input type="hidden" name="department_id" value="{{ $department->id }}">
         @endif
 
@@ -67,6 +70,70 @@
         </div>
     </form>
 </div>
+
+@if(!$department)
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center">
+            <h6 class="fw-bold mb-0 text-dark">
+                <i class="fas fa-building text-warning me-2"></i> Select a Department — Week {{ $selectedWeek }} ({{ $selectedMonth }} {{ $selectedYear }})
+            </h6>
+            <span class="badge bg-light text-secondary border">{{ $allDepartments->count() }} Departments (Sorted by Name)</span>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Department</th>
+                        <th class="text-center">Tasks</th>
+                        <th class="text-center">Done</th>
+                        <th class="text-center">Not Done</th>
+                        <th>Completion Rate</th>
+                        <th class="text-center">Submission</th>
+                        <th class="text-end">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($deptSummaries ?? [] as $ds)
+                        @php $d = $ds['department']; @endphp
+                        <tr>
+                            <td>
+                                <div class="fw-semibold text-dark">{{ $d->department_name }}</div>
+                                <small class="text-muted font-monospace">{{ $d->department_code }}</small>
+                            </td>
+                            <td class="text-center fw-bold">{{ $ds['total'] }}</td>
+                            <td class="text-center text-success fw-bold">{{ $ds['done'] }}</td>
+                            <td class="text-center text-danger fw-bold">{{ $ds['not_done'] }}</td>
+                            <td style="min-width: 150px;">
+                                @if($ds['total'] > 0)
+                                    <div class="d-flex align-items-center gap-2">
+                                        <div class="progress flex-grow-1" style="height: 6px;">
+                                            <div class="progress-bar {{ $ds['rate'] >= 80 ? 'bg-success' : ($ds['rate'] >= 50 ? 'bg-primary' : 'bg-danger') }}" style="width: {{ $ds['rate'] }}%;"></div>
+                                        </div>
+                                        <span class="small fw-semibold">{{ $ds['rate'] }}%</span>
+                                    </div>
+                                @else
+                                    <span class="text-muted small">&mdash;</span>
+                                @endif
+                            </td>
+                            <td class="text-center">
+                                @if($ds['submission'])
+                                    {!! format_submission_status_badge($ds['submission']->status, $ds['submission']->delay_status, $ds['submission']->delay_reason) !!}
+                                @else
+                                    <span class="badge bg-secondary-subtle text-secondary border">Waiting</span>
+                                @endif
+                            </td>
+                            <td class="text-end">
+                                <a href="{{ route('weekly.performance', ['department_id' => $d->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-sm btn-kaldis">
+                                    <i class="fas fa-arrow-right me-1"></i> View / Edit
+                                </a>
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+    </div>
+@else
 
 <!-- Submission & Delay Banners -->
 @if($submission && ($submission->isDelayApproved() || $submission->status === 'DELAY_APPROVED'))
@@ -237,14 +304,20 @@
                         <td>
                             <div class="d-flex flex-column gap-1">
                                 <div>
-                                    @if($task->plan_type === 'STRATEGY')
+                                    @if($task->plan_type === 'GM_ADDED')
+                                        <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle"><i class="fas fa-user-tie me-1"></i>GM Added</span>
+                                    @elseif($task->plan_type === 'STRATEGY')
                                         <span class="badge bg-primary-subtle text-primary border border-primary-subtle">Strategy</span>
                                     @else
                                         <span class="badge bg-secondary-subtle text-secondary border">Operational</span>
                                     @endif
                                 </div>
                                 <div>
-                                    @if($task->task_type === 'NEW_TASK')
+                                    @if($task->task_type === 'GM_ADDED')
+                                        @if($task->plan_type !== 'GM_ADDED')
+                                            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle" style="font-size: 0.68rem;"><i class="fas fa-user-tie me-1"></i>GM Added</span>
+                                        @endif
+                                    @elseif($task->task_type === 'NEW_TASK')
                                         <span class="badge bg-info-subtle text-info border border-info-subtle" style="font-size: 0.68rem;">New Task</span>
                                     @else
                                         <span class="badge bg-light text-muted border" style="font-size: 0.68rem;">Planned</span>
@@ -320,7 +393,7 @@
                                     </button>
                                 @endif
 
-                                @if(auth()->user()->isSuperAdmin())
+                                @if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
                                     <button type="button" class="btn btn-xs btn-outline-primary py-1 px-1.5" 
                                             onclick="openAdminEditPerfModal({{ json_encode([
                                                 'id' => $task->result ? $task->result->id : $task->id,
@@ -328,12 +401,11 @@
                                                 'title' => $task->task_title,
                                                 'result' => $task->result ? $task->result->result : 'DONE',
                                                 'comment' => $task->result ? ($task->result->comment ?? '') : '',
-                                                'reason_id' => $task->result ? ($task->result->not_done_reason_id ?? '') : '',
                                                 'explanation' => $task->result ? ($task->result->not_done_explanation ?? '') : '',
                                                 'next_action' => $task->result ? ($task->result->next_action ?? '') : '',
                                                 'deadline' => $task->result && $task->result->expected_completion_date ? (\Carbon\Carbon::parse($task->result->expected_completion_date)->format('Y-m-d')) : '',
                                             ]) }})" 
-                                            title="Admin: Edit Performance Evaluation">
+                                            title="GM / Admin: Edit Performance Evaluation">
                                         <i class="fas fa-edit"></i> Edit
                                     </button>
                                 @endif
@@ -516,7 +588,7 @@
                         <label class="form-label small fw-semibold text-secondary">
                             Detailed Reason for Delay / Reporting Justification <span class="text-danger">*</span>
                         </label>
-                        <textarea name="delay_reason" class="form-control" rows="3" required placeholder="State why the weekly execution report could not be submitted by Monday 12:30 PM (6:30 LT)...">{{ $submission->delay_reason ?? ($report->delay_reason ?? '') }}</textarea>
+                        <textarea name="delay_reason" class="form-control" rows="3" required placeholder="State why the weekly execution report could not be submitted by Monday 12:30 PM (6:30 LT)...">{{ $submission->delay_reason ?? '' }}</textarea>
                     </div>
                 </div>
 
@@ -711,8 +783,8 @@
     </div>
 </div>
 
-@if(auth()->user()->isSuperAdmin())
-<!-- Modal: Admin Edit Performance Evaluation -->
+@if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
+<!-- Modal: GM / Admin Edit Performance Evaluation -->
 <div class="modal fade" id="adminEditPerfModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg">
         <div class="modal-content border-0 shadow">
@@ -723,7 +795,7 @@
 
                 <div class="modal-header bg-primary text-white">
                     <h5 class="modal-title fw-bold fs-6">
-                        <i class="fas fa-edit me-2"></i> Edit Performance Evaluation (Admin Control)
+                        <i class="fas fa-edit me-2"></i> Edit Performance Evaluation (GM / Admin Control)
                     </h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                 </div>
@@ -731,7 +803,7 @@
                 <div class="modal-body p-4">
                     <div class="alert alert-info py-2 px-3 small mb-3 border-0">
                         <i class="fas fa-shield-halved me-1"></i>
-                        <strong>Administrator Override:</strong> Standard department users cannot modify finalized evaluations. As an Administrator, you can adjust binary completion status, reason explanations, or next actions.
+                        <strong>Executive Override:</strong> Standard department users cannot modify finalized evaluations. General Management and Administrators can adjust binary completion status, explanations, or next actions.
                     </div>
 
                     <div class="mb-3">
@@ -769,16 +841,6 @@
                     <!-- Fields for NOT_DONE -->
                     <div id="adminNotDoneSection" class="mb-3" style="display: none;">
                         <div class="mb-3">
-                            <label class="form-label small fw-bold text-secondary text-uppercase">Root Cause / Reason Category</label>
-                            <select name="not_done_reason_id" id="adminEditReasonId" class="form-select">
-                                <option value="">-- Select Reason Category --</option>
-                                @foreach($reasonCategories ?? [] as $rc)
-                                    <option value="{{ $rc->id }}">{{ $rc->name }}</option>
-                                @endforeach
-                            </select>
-                        </div>
-
-                        <div class="mb-3">
                             <label class="form-label small fw-bold text-secondary text-uppercase">Detailed Explanation</label>
                             <textarea name="not_done_explanation" id="adminEditExplanation" class="form-control" rows="2" placeholder="Specific explanation of why the target was not reached..."></textarea>
                         </div>
@@ -805,6 +867,7 @@
         </div>
     </div>
 </div>
+@endif
 @endif
 @endsection
 
@@ -862,7 +925,7 @@
     function openAdminEditPerfModal(data) {
         const form = document.getElementById('adminEditPerfForm');
         if (!form) return;
-        form.action = "/weekly/performance/" + data.id + "/update";
+        form.action = "{{ url('/weekly/performance') }}/" + data.id + "/update";
         document.getElementById('adminEditTaskId').value = data.task_id;
         document.getElementById('adminEditTaskTitle').textContent = data.title;
         
@@ -875,7 +938,6 @@
         }
 
         document.getElementById('adminEditComment').value = data.comment || '';
-        document.getElementById('adminEditReasonId').value = data.reason_id || '';
         document.getElementById('adminEditExplanation').value = data.explanation || '';
         document.getElementById('adminEditNextAction').value = data.next_action || '';
         document.getElementById('adminEditDeadline').value = data.deadline || '';

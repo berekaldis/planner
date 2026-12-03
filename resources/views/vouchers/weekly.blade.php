@@ -186,9 +186,13 @@
                         VCH-{{ ($voucherType ?? 'performance') === 'plan' ? 'WPL' : 'WPR' }}-{{ substr($selectedYear, 0, 4) }}-{{ strtoupper(substr($selectedMonth, 0, 3)) }}-W0{{ $selectedWeek }}-{{ $department->department_code }}
                     </div>
                     <div>
-                        @if($timingStatus === 'ON_TIME')
+                        @if(in_array($timingStatus, ['ON_TIME', 'SUBMITTED']))
                             <span class="voucher-status-stamp stamp-ontime">
                                 <i class="fas fa-circle-check me-1"></i> SUBMITTED ON-TIME
+                            </span>
+                        @elseif($timingStatus === 'DELAY_APPROVED')
+                            <span class="voucher-status-stamp stamp-ontime">
+                                <i class="fas fa-shield-alt me-1"></i> DELAY APPROVED
                             </span>
                         @elseif($timingStatus === 'LATE')
                             <span class="voucher-status-stamp stamp-late">
@@ -288,22 +292,25 @@
                                 <th>Task Title</th>
                                 <th>Definition of Done (DOD)</th>
                                 <th style="width: 95px;" class="text-center">Result</th>
-                                <th>Root Cause / Explanation (If Not Done)</th>
+                                <th>Explanation / Next Action (If Not Done)</th>
                             </tr>
                         </thead>
                         <tbody>
                             @foreach($tasks as $idx => $task)
                                 @php
                                     $res = $task->result ? $task->result->result : 'PENDING';
-                                    $reasonName = $task->result && $task->result->reasonCategory ? $task->result->reasonCategory->name : '';
                                     $explanation = $task->result ? $task->result->not_done_explanation : '';
                                 @endphp
                                 <tr>
                                     <td class="text-center fw-bold text-muted">{{ $idx + 1 }}</td>
                                     <td>
-                                        <span class="badge {{ $task->plan_type === 'STRATEGY' ? 'bg-primary' : 'bg-info text-dark' }} small">
-                                            {{ $task->plan_type }}
-                                        </span>
+                                        @if($task->plan_type === 'GM_ADDED' || $task->task_type === 'GM_ADDED')
+                                            <span class="badge bg-warning text-dark small">GM Added</span>
+                                        @elseif($task->plan_type === 'STRATEGY')
+                                            <span class="badge bg-primary small">Strategy</span>
+                                        @else
+                                            <span class="badge bg-info text-dark small">Operational</span>
+                                        @endif
                                     </td>
                                     <td>
                                         <div class="fw-bold text-dark">{{ $task->task_title }}</div>
@@ -325,12 +332,7 @@
                                     </td>
                                     <td>
                                         @if($res === 'NOT_DONE')
-                                            @if($reasonName)
-                                                <div class="badge bg-danger-subtle text-danger border border-danger small mb-1">
-                                                    {{ $reasonName }}
-                                                </div>
-                                            @endif
-                                            <div class="text-dark small" style="white-space: pre-line;">{{ $explanation ?: 'No root cause entered' }}</div>
+                                            <div class="text-dark small" style="white-space: pre-line;">{{ $explanation ?: 'No explanation entered' }}</div>
                                             @if($task->result && !empty($task->result->next_action))
                                                 <small class="text-muted d-block mt-1">
                                                     <strong>Next Action:</strong> {{ $task->result->next_action }}

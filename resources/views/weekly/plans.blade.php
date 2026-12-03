@@ -1,137 +1,139 @@
 @extends('layouts.app')
 
-@section('title', 'Weekly Plans - ' . $department->department_name)
+@section('title', 'Weekly Plans - ' . ($department ? $department->department_name : 'Select Department'))
 
 @section('content')
 <!-- Header -->
 <div class="d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-2 mb-4">
     <div>
         <h4 class="fw-bold text-dark mb-1">Weekly Task Planning</h4>
-        <p class="text-muted small mb-0">{{ $department->department_name }} &bull; Week {{ $selectedWeek }} ({{ $selectedMonth }} {{ $selectedYear }})</p>
+        <p class="text-muted small mb-0">{{ $department ? $department->department_name : 'Select a Department' }} &bull; Week {{ $selectedWeek }} ({{ $selectedMonth }} {{ $selectedYear }})</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-        @if(kaldis_setting('voucher_enabled', 'true') === 'true')
+        @if($department && kaldis_setting('voucher_enabled', 'true') === 'true')
             <a href="{{ route('weekly.voucher', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek, 'type' => 'plan']) }}" class="btn btn-outline-dark btn-sm" target="_blank" title="Open Official Plan Voucher in new tab">
                 <i class="fas fa-file-invoice me-1"></i> View Plan Voucher
             </a>
         @endif
         <button type="button" class="btn btn-kaldis btn-sm" data-bs-toggle="modal" data-bs-target="#createTaskModal">
-            <i class="fas fa-plus-circle me-1"></i> Add Task
+            <i class="fas fa-plus-circle me-1"></i> {{ auth()->user()->isGM() ? 'Add GM Task' : 'Add Task' }}
         </button>
-        <button type="button" class="btn {{ ($weeklyPlan && $weeklyPlan->status === 'SUBMITTED') ? 'btn-outline-success' : 'btn-success' }} btn-sm" data-bs-toggle="modal" data-bs-target="#submitWeeklyPlanModal" {{ $tasks->isEmpty() ? 'disabled' : '' }}>
-            <i class="fas {{ ($weeklyPlan && $weeklyPlan->status === 'SUBMITTED') ? 'fa-redo' : 'fa-paper-plane' }} me-1"></i> {{ ($weeklyPlan && $weeklyPlan->status === 'SUBMITTED') ? 'Re-Submit to GM' : 'Submit Plan to GM' }}
-        </button>
-        <a href="{{ route('weekly.performance', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-outline-primary btn-sm" title="Go to Performance & Submit Weekly Cycle to GM">
-            <i class="fas fa-chart-line me-1"></i> Weekly Performance
-        </a>
+        @if($department)
+            <button type="button" class="btn {{ ($weeklyPlan && $weeklyPlan->status === 'SUBMITTED') ? 'btn-outline-success' : 'btn-success' }} btn-sm" data-bs-toggle="modal" data-bs-target="#submitWeeklyPlanModal" {{ $tasks->isEmpty() ? 'disabled' : '' }}>
+                <i class="fas {{ ($weeklyPlan && $weeklyPlan->status === 'SUBMITTED') ? 'fa-redo' : 'fa-paper-plane' }} me-1"></i> {{ ($weeklyPlan && $weeklyPlan->status === 'SUBMITTED') ? 'Re-Submit to GM' : 'Submit Plan to GM' }}
+            </button>
+            <a href="{{ route('weekly.performance', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-outline-primary btn-sm" title="Go to Performance & Submit Weekly Cycle to GM">
+                <i class="fas fa-chart-line me-1"></i> Weekly Performance
+            </a>
+        @endif
     </div>
 </div>
 
-@if($weeklyPlan && ($weeklyPlan->isDelayApproved() || $weeklyPlan->submission_status === 'DELAY_APPROVED'))
-    <div class="alert alert-info border-0 shadow-sm d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
-        <div>
-            <div class="d-flex align-items-center gap-2 mb-1">
-                <i class="fas fa-shield-alt text-primary fs-5"></i>
-                <strong class="text-dark">Delay Approved by GM</strong>
-                {!! format_submission_status_badge('DELAY_APPROVED', 'APPROVED', $weeklyPlan->delay_reason) !!}
+@if($department)
+    @if($weeklyPlan && ($weeklyPlan->isDelayApproved() || $weeklyPlan->submission_status === 'DELAY_APPROVED'))
+        <div class="alert alert-info border-0 shadow-sm d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
+            <div>
+                <div class="d-flex align-items-center gap-2 mb-1">
+                    <i class="fas fa-shield-alt text-primary fs-5"></i>
+                    <strong class="text-dark">Delay Approved by GM</strong>
+                    {!! format_submission_status_badge('DELAY_APPROVED', 'APPROVED', $weeklyPlan->delay_reason) !!}
+                </div>
+                <div class="small text-muted">
+                    Delay reason approved. This weekly schedule is excused.
+                </div>
+                @if(!empty($weeklyPlan->delay_reason))
+                    <div class="small text-dark mt-1"><strong>Reason:</strong> {{ $weeklyPlan->delay_reason }}</div>
+                @endif
+                @if(!empty($weeklyPlan->delay_gm_notes))
+                    <div class="small text-primary mt-0.5"><strong>GM Notes:</strong> {{ $weeklyPlan->delay_gm_notes }}</div>
+                @endif
             </div>
-            <div class="small text-muted">
-                Delay reason approved. This weekly schedule is excused.
+            <div class="small text-muted text-nowrap">
+                Approved: {{ $weeklyPlan->delay_approved_at ? format_ethiopian_datetime($weeklyPlan->delay_approved_at) : '' }}
             </div>
-            @if(!empty($weeklyPlan->delay_reason))
+        </div>
+    @elseif($weeklyPlan && $weeklyPlan->isDelayPending())
+        <div class="alert alert-warning border-0 shadow-sm d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
+            <div>
+                <div class="d-flex align-items-center gap-2 mb-1">
+                    <i class="fas fa-hourglass-half text-warning fs-5"></i>
+                    <strong class="text-dark">Delay Request Pending GM Review</strong>
+                    {!! format_submission_status_badge($weeklyPlan->submission_status, 'PENDING', $weeklyPlan->delay_reason) !!}
+                </div>
+                <div class="small text-muted">
+                    Your delay justification is waiting for GM review.
+                </div>
                 <div class="small text-dark mt-1"><strong>Reason:</strong> {{ $weeklyPlan->delay_reason }}</div>
-            @endif
-            @if(!empty($weeklyPlan->delay_gm_notes))
-                <div class="small text-primary mt-0.5"><strong>GM Notes:</strong> {{ $weeklyPlan->delay_gm_notes }}</div>
-            @endif
+            </div>
+            <div class="small text-muted text-nowrap">
+                Pending Review
+            </div>
         </div>
-        <div class="small text-muted text-nowrap">
-            Approved: {{ $weeklyPlan->delay_approved_at ? format_ethiopian_datetime($weeklyPlan->delay_approved_at) : '' }}
-        </div>
-    </div>
-@elseif($weeklyPlan && $weeklyPlan->isDelayPending())
-    <div class="alert alert-warning border-0 shadow-sm d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
-        <div>
-            <div class="d-flex align-items-center gap-2 mb-1">
-                <i class="fas fa-hourglass-half text-warning fs-5"></i>
-                <strong class="text-dark">Delay Request Pending GM Review</strong>
-                {!! format_submission_status_badge($weeklyPlan->submission_status, 'PENDING', $weeklyPlan->delay_reason) !!}
+    @elseif($weeklyPlan && $weeklyPlan->status === 'SUBMITTED')
+        <div class="alert alert-success border-0 shadow-sm d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
+            <div>
+                <i class="fas fa-check-circle me-2 text-success"></i>
+                <strong>Weekly Tasks Submitted:</strong> Tasks for Week {{ $selectedWeek }} are submitted to GM.
+                {!! format_submission_status_badge($weeklyPlan->submission_status, $weeklyPlan->delay_status, $weeklyPlan->delay_reason) !!}
+                @if(!empty($cycleDeadline['eth_full_str']))
+                    <small class="text-muted ms-2">(Deadline: {{ $cycleDeadline['eth_full_str'] }})</small>
+                @endif
             </div>
             <div class="small text-muted">
-                Your delay justification is waiting for GM review.
+                Submitted: {{ $weeklyPlan->updated_at ? format_ethiopian_datetime($weeklyPlan->updated_at) : '' }}
             </div>
-            <div class="small text-dark mt-1"><strong>Reason:</strong> {{ $weeklyPlan->delay_reason }}</div>
         </div>
-        <div class="small text-muted text-nowrap">
-            Pending Review
+    @elseif($tasks->isNotEmpty())
+        @php
+            $isLastWeekMandatory = kaldis_setting('last_week_performance_mandatory', 'true') === 'true';
+            $isLastWeekMissing = !empty($lastWeekPerf['is_mandatory_missing']) && $isLastWeekMandatory;
+        @endphp
+        <div class="alert alert-warning border-0 shadow-sm d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
+            <div>
+                <i class="fas {{ $isLastWeekMissing ? 'fa-lock text-danger' : 'fa-info-circle text-warning' }} me-2"></i>
+                <strong>Draft Tasks Saved ({{ $tasks->count() }} Tasks):</strong>
+                @if($isLastWeekMissing)
+                    <span class="text-danger fw-semibold">Week {{ $lastWeekPerf['prev_week'] }} Performance has {{ $lastWeekPerf['unrated_tasks'] }} unevaluated task(s) before submitting to GM.</span>
+                @else
+                    <span>Click <strong>Submit Plan to GM</strong> when ready.</span>
+                @endif
+                <span class="badge bg-secondary ms-2">DRAFT</span>
+                @if(!empty($cycleDeadline['eth_full_str']))
+                    <span class="badge {{ !empty($cycleDeadline['is_late']) ? 'bg-warning-subtle text-warning-emphasis border border-warning-subtle' : 'bg-success-subtle text-success border border-success-subtle' }} ms-1">
+                        <i class="far fa-clock me-1"></i> Due {{ $cycleDeadline['eth_full_str'] }} ({{ !empty($cycleDeadline['is_late']) ? 'Late' : 'On-Time' }})
+                    </span>
+                @endif
+            </div>
+            <div class="d-flex gap-2">
+                @if($isLastWeekMissing)
+                    <a href="{{ route('weekly.performance', ['department_id' => $department->id, 'year' => $lastWeekPerf['prev_year'], 'month' => $lastWeekPerf['prev_month'], 'week' => $lastWeekPerf['prev_week']]) }}" class="btn btn-outline-danger btn-sm">
+                        <i class="fas fa-chart-line me-1"></i> Go to Week {{ $lastWeekPerf['prev_week'] }} Performance ({{ $lastWeekPerf['unrated_tasks'] }} Pending)
+                    </a>
+                @endif
+                <button type="button" class="btn btn-success btn-sm" data-bs-toggle="modal" data-bs-target="#submitWeeklyPlanModal" {{ $isLastWeekMissing ? 'disabled' : '' }}>
+                    Submit Plan to GM
+                </button>
+            </div>
         </div>
-    </div>
-@elseif($weeklyPlan && $weeklyPlan->status === 'SUBMITTED')
-    <div class="alert alert-success border-0 shadow-sm d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
-        <div>
-            <i class="fas fa-check-circle me-2 text-success"></i>
-            <strong>Weekly Tasks Submitted:</strong> Tasks for Week {{ $selectedWeek }} are submitted to GM.
-            {!! format_submission_status_badge($weeklyPlan->submission_status, $weeklyPlan->delay_status, $weeklyPlan->delay_reason) !!}
-            @if(!empty($cycleDeadline['eth_full_str']))
-                <small class="text-muted ms-2">(Deadline: {{ $cycleDeadline['eth_full_str'] }})</small>
-            @endif
-        </div>
-        <div class="small text-muted">
-            Submitted: {{ $weeklyPlan->updated_at ? format_ethiopian_datetime($weeklyPlan->updated_at) : '' }}
-        </div>
-    </div>
-@elseif($tasks->isNotEmpty())
-    @php
-        $isLastWeekMandatory = kaldis_setting('last_week_performance_mandatory', 'true') === 'true';
-        $isLastWeekMissing = !empty($lastWeekPerf['is_mandatory_missing']) && $isLastWeekMandatory;
-    @endphp
-    <div class="alert alert-warning border-0 shadow-sm d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
-        <div>
-            <i class="fas {{ $isLastWeekMissing ? 'fa-lock text-danger' : 'fa-info-circle text-warning' }} me-2"></i>
-            <strong>Draft Tasks Saved ({{ $tasks->count() }} Tasks):</strong>
-            @if($isLastWeekMissing)
-                <span class="text-danger fw-semibold">Week {{ $lastWeekPerf['prev_week'] }} Performance has {{ $lastWeekPerf['unrated_tasks'] }} unevaluated task(s) before submitting to GM.</span>
-            @else
-                <span>Click <strong>Submit Plan to GM</strong> when ready.</span>
-            @endif
-            <span class="badge bg-secondary ms-2">DRAFT</span>
-            @if(!empty($cycleDeadline['eth_full_str']))
-                <span class="badge {{ !empty($cycleDeadline['is_late']) ? 'bg-warning-subtle text-warning-emphasis border border-warning-subtle' : 'bg-success-subtle text-success border border-success-subtle' }} ms-1">
-                    <i class="far fa-clock me-1"></i> Due {{ $cycleDeadline['eth_full_str'] }} ({{ !empty($cycleDeadline['is_late']) ? 'Late' : 'On-Time' }})
-                </span>
-            @endif
-        </div>
-        <div class="d-flex gap-2">
-            @if($isLastWeekMissing)
-                <a href="{{ route('weekly.performance', ['department_id' => $department->id, 'year' => $lastWeekPerf['prev_year'], 'month' => $lastWeekPerf['prev_month'], 'week' => $lastWeekPerf['prev_week']]) }}" class="btn btn-outline-danger btn-sm">
-                    <i class="fas fa-chart-line me-1"></i> Go to Week {{ $lastWeekPerf['prev_week'] }} Performance ({{ $lastWeekPerf['unrated_tasks'] }} Pending)
-                </a>
-            @endif
-            <button type="button" class="btn btn-success btn-sm" data-bs-toggle="modal" data-bs-target="#submitWeeklyPlanModal" {{ $isLastWeekMissing ? 'disabled' : '' }}>
-                Submit Plan to GM
-            </button>
-        </div>
-    </div>
-@endif
+    @endif
 
-@if(isset($submission) && $submission && in_array($submission->status, ['ON_TIME', 'LATE', 'SUBMITTED']))
-    <div class="alert alert-success border-0 shadow-sm d-flex justify-content-between align-items-center mb-3">
-        <div>
-            <i class="fas fa-check-circle me-2 text-success"></i>
-            <strong>Report Submitted:</strong> Week {{ $selectedWeek }} performance report is submitted.
-            <span class="badge {{ $submission->status === 'ON_TIME' ? 'bg-success' : 'bg-warning text-dark' }} ms-2">
-                {{ $submission->status }}
-            </span>
-            @if(!empty($submission->approval_status))
-                <span class="badge {{ $submission->approval_status === 'APPROVED' ? 'bg-success' : ($submission->approval_status === 'REVISION_REQUESTED' ? 'bg-danger' : 'bg-secondary') }} ms-1">
-                    GM: {{ $submission->approval_status }}
-                </span>
-            @endif
+    @if(isset($weeklyReport) && $weeklyReport && $weeklyReport->status === 'SUBMITTED' && isset($submission) && $submission && in_array($submission->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'DELAY_APPROVED']))
+        <div class="alert alert-success border-0 shadow-sm d-flex justify-content-between align-items-center mb-3">
+            <div>
+                <i class="fas fa-check-circle me-2 text-success"></i>
+                <strong>Report Submitted:</strong> Week {{ $selectedWeek }} performance report is submitted.
+                {!! format_submission_status_badge($submission->status, $submission->delay_status, $submission->delay_reason) !!}
+                @if(!empty($submission->approval_status))
+                    <span class="badge {{ $submission->approval_status === 'APPROVED' ? 'bg-success' : ($submission->approval_status === 'REVISION_REQUESTED' ? 'bg-danger' : 'bg-secondary') }} ms-1">
+                        GM: {{ $submission->approval_status }}
+                    </span>
+                @endif
+            </div>
+            <div class="small text-muted">
+                Submitted: {{ $submission->submitted_at ? format_ethiopian_datetime($submission->submitted_at) : '' }}
+            </div>
         </div>
-        <div class="small text-muted">
-            Submitted: {{ $submission->submitted_at ? format_ethiopian_datetime($submission->submitted_at) : '' }}
-        </div>
-    </div>
+    @endif
     @if(!empty($submission->gm_feedback))
         <div class="card border-primary mb-4 shadow-sm">
             <div class="card-header bg-primary text-white py-2 d-flex justify-content-between align-items-center">
@@ -152,14 +154,15 @@
             <div class="col-md-3">
                 <label class="form-label small text-muted mb-1">Department</label>
                 <select name="department_id" class="form-select form-select-sm" onchange="this.form.submit()">
+                    <option value="" {{ !$department ? 'selected' : '' }}>-- Select Department --</option>
                     @foreach($allDepartments as $d)
-                        <option value="{{ $d->id }}" {{ $department->id == $d->id ? 'selected' : '' }}>
+                        <option value="{{ $d->id }}" {{ ($department && $department->id == $d->id) ? 'selected' : '' }}>
                             {{ $d->department_name }} ({{ $d->department_code }})
                         </option>
                     @endforeach
                 </select>
             </div>
-        @else
+        @elseif($department)
             <input type="hidden" name="department_id" value="{{ $department->id }}">
         @endif
 
@@ -197,6 +200,60 @@
     </form>
 </div>
 
+@if(!$department)
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white py-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <h6 class="fw-bold mb-0 text-dark">
+                <i class="fas fa-building text-warning me-2"></i> Select a Department — Week {{ $selectedWeek }} ({{ $selectedMonth }} {{ $selectedYear }})
+            </h6>
+            <div class="d-flex align-items-center gap-2">
+                <span class="badge bg-light text-secondary border">{{ $allDepartments->count() }} Departments (Sorted by Name)</span>
+                <button type="button" class="btn btn-xs btn-kaldis" data-bs-toggle="modal" data-bs-target="#createTaskModal">
+                    <i class="fas fa-plus-circle me-1"></i> {{ auth()->user()->isGM() ? 'Add GM Task for Department' : 'Add Task' }}
+                </button>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Department</th>
+                        <th class="text-center">Tasks Scheduled</th>
+                        <th class="text-center">Plan Status</th>
+                        <th class="text-end">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($deptSummaries ?? [] as $ds)
+                        @php
+                            $d = $ds['department'];
+                            $wp = $ds['weekly_plan'];
+                        @endphp
+                        <tr>
+                            <td>
+                                <div class="fw-semibold text-dark">{{ $d->department_name }}</div>
+                                <small class="text-muted font-monospace">{{ $d->department_code }}</small>
+                            </td>
+                            <td class="text-center fw-bold">{{ $ds['tasks_count'] }}</td>
+                            <td class="text-center">
+                                @if($wp)
+                                    {!! format_submission_status_badge($wp->submission_status, $wp->delay_status, $wp->delay_reason) !!}
+                                @else
+                                    <span class="badge bg-secondary-subtle text-secondary border">Draft</span>
+                                @endif
+                            </td>
+                            <td class="text-end">
+                                <a href="{{ route('weekly.plans', ['department_id' => $d->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-sm btn-kaldis">
+                                    <i class="fas fa-arrow-right me-1"></i> Open Weekly Plan
+                                </a>
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+    </div>
+@else
 @php
     $isReviewer = auth()->user()->isGM() || auth()->user()->isSuperAdmin();
     $pendingTasksCount = $tasks->where('approval_status', '!=', 'APPROVED')->count();
@@ -264,14 +321,20 @@
                         <td>
                             <div class="d-flex flex-column gap-1">
                                 <div>
-                                    @if($task->plan_type === 'STRATEGY')
+                                    @if($task->plan_type === 'GM_ADDED')
+                                        <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle"><i class="fas fa-user-tie me-1"></i>GM Added</span>
+                                    @elseif($task->plan_type === 'STRATEGY')
                                         <span class="badge-strategy">Strategy</span>
                                     @else
                                         <span class="badge-operational">Operational</span>
                                     @endif
                                 </div>
                                 <div>
-                                    @if($task->task_type === 'PLANNED')
+                                    @if($task->task_type === 'GM_ADDED')
+                                        @if($task->plan_type !== 'GM_ADDED')
+                                            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle" style="font-size: 0.7rem;"><i class="fas fa-user-tie me-1"></i>GM Added</span>
+                                        @endif
+                                    @elseif($task->task_type === 'PLANNED')
                                         <span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size: 0.7rem;">Planned</span>
                                     @else
                                         <span class="badge bg-info-subtle text-info border border-info-subtle" style="font-size: 0.7rem;">New Task</span>
@@ -325,12 +388,13 @@
                         </td>
                         <td class="text-end">
                             <div class="d-inline-flex align-items-center gap-1">
-                                @if(auth()->user()->isSuperAdmin())
+                                @if(auth()->user()->isSuperAdmin() || (auth()->user()->isGM() && ($task->plan_type === 'GM_ADDED' || $task->task_type === 'GM_ADDED' || (int)$task->created_by === (int)auth()->id())))
                                     <button type="button" class="btn btn-xs btn-outline-primary py-0.5 px-1.5" 
                                             onclick="openEditWeeklyTaskModal({{ json_encode([
                                                 'id' => $task->id,
                                                 'title' => $task->task_title,
                                                 'plan_type' => $task->plan_type,
+                                                'task_type' => $task->task_type,
                                                 'monthly_plan_id' => $task->monthly_plan_id,
                                                 'expected_result' => $task->expected_result ?: $task->task_target,
                                                 'priority' => $task->priority,
@@ -338,7 +402,7 @@
                                                 'due_date' => $task->due_date ? (\Carbon\Carbon::parse($task->due_date)->format('Y-m-d')) : '',
                                                 'description' => $task->task_description,
                                             ]) }})" 
-                                            title="Admin: Edit Task Plan">
+                                            title="Edit Task Plan">
                                         <i class="fas fa-edit"></i>
                                     </button>
                                 @endif
@@ -396,6 +460,7 @@
         <div id="bulkApproveTasksInputs"></div>
     </form>
 @endif
+@endif
 
 <!-- Modal: Create Weekly Task -->
 <div class="modal fade" id="createTaskModal" tabindex="-1" aria-hidden="true">
@@ -413,35 +478,40 @@
                 </div>
 
                 <div class="modal-body p-4">
-                    @if(auth()->user()->canAccessAllDepartments() && isset($allDepartments) && $allDepartments->count() > 1)
+                    @if(auth()->user()->canAccessAllDepartments() && isset($allDepartments))
                         <div class="mb-3">
                             <label class="form-label small fw-bold text-secondary text-uppercase">Target Department <span class="text-danger">*</span></label>
-                            <select name="department_id" class="form-select" required>
+                            <select name="department_id" id="createTaskDepartmentSelect" class="form-select" required onchange="filterModalMonthlyPlans()">
+                                <option value="" {{ !$department ? 'selected' : '' }}>-- Select Department --</option>
                                 @foreach($allDepartments as $d)
-                                    <option value="{{ $d->id }}" {{ $department->id == $d->id ? 'selected' : '' }}>
+                                    <option value="{{ $d->id }}" {{ ($department && $department->id == $d->id) ? 'selected' : '' }}>
                                         {{ $d->department_name }} ({{ $d->department_code }})
                                     </option>
                                 @endforeach
                             </select>
                         </div>
                     @else
-                        <input type="hidden" name="department_id" value="{{ $department->id }}">
+                        <input type="hidden" name="department_id" id="createTaskDepartmentSelect" value="{{ $department->id ?? '' }}">
                     @endif
 
-                    <!-- Step 1: Task Type (Planned vs New Task) -->
+                    <!-- Step 1: Task Type (Planned vs New Task vs GM Added) -->
+                    @php
+                        $canAssignGmAdded = auth()->user()->isGM() || auth()->user()->isSuperAdmin();
+                        $defaultGmAdded = auth()->user()->isGM();
+                    @endphp
                     <div class="mb-3">
                         <label class="form-label small fw-bold text-secondary text-uppercase">Task Type <span class="text-danger">*</span></label>
                         <div class="row g-2">
-                            <div class="col-md-6">
+                            <div class="{{ $canAssignGmAdded ? 'col-md-4' : 'col-md-6' }}">
                                 <div class="form-check p-2.5 border rounded-3 bg-light">
-                                    <input class="form-check-input" type="radio" name="task_type" id="taskTypePlanned" value="PLANNED" checked onchange="toggleWeeklyTaskType()">
+                                    <input class="form-check-input" type="radio" name="task_type" id="taskTypePlanned" value="PLANNED" {{ !$defaultGmAdded ? 'checked' : '' }} onchange="toggleWeeklyTaskType()">
                                     <label class="form-check-label fw-semibold text-primary" for="taskTypePlanned">
                                         <i class="fas fa-calendar-check me-1"></i> Planned
                                     </label>
                                     <div class="small text-muted" style="font-size: 0.75rem;">Already planned in the month</div>
                                 </div>
                             </div>
-                            <div class="col-md-6">
+                            <div class="{{ $canAssignGmAdded ? 'col-md-4' : 'col-md-6' }}">
                                 <div class="form-check p-2.5 border rounded-3 bg-light">
                                     <input class="form-check-input" type="radio" name="task_type" id="taskTypeNew" value="NEW_TASK" onchange="toggleWeeklyTaskType()">
                                     <label class="form-check-label fw-semibold text-info" for="taskTypeNew">
@@ -450,6 +520,17 @@
                                     <div class="small text-muted" style="font-size: 0.75rem;">Unplanned in month, planned in week</div>
                                 </div>
                             </div>
+                            @if($canAssignGmAdded)
+                                <div class="col-md-4">
+                                    <div class="form-check p-2.5 border rounded-3 bg-warning-subtle border-warning">
+                                        <input class="form-check-input" type="radio" name="task_type" id="taskTypeGmAdded" value="GM_ADDED" {{ $defaultGmAdded ? 'checked' : '' }} onchange="toggleWeeklyTaskType()">
+                                        <label class="form-check-label fw-semibold text-dark" for="taskTypeGmAdded">
+                                            <i class="fas fa-user-tie text-warning me-1"></i> GM Added
+                                        </label>
+                                        <div class="small text-muted" style="font-size: 0.75rem;">Task assigned directly by GM</div>
+                                    </div>
+                                </div>
+                            @endif
                         </div>
                     </div>
 
@@ -461,22 +542,22 @@
                         <label class="form-label small fw-semibold text-secondary">
                             Parent Monthly Plan 
                             @if($isStratMandatory)
-                                <span class="badge bg-danger-subtle text-danger ms-1">Mandatory for Planned</span>
+                                <span class="badge bg-danger-subtle text-danger ms-1" id="taskMonthlyPlanBadge">Mandatory for Planned</span>
                             @else
-                                <span class="badge bg-secondary-subtle text-secondary ms-1">Optional</span>
+                                <span class="badge bg-secondary-subtle text-secondary ms-1" id="taskMonthlyPlanBadge">Optional</span>
                             @endif
                         </label>
                         <select name="monthly_plan_id" id="taskMonthlyPlanSelect" class="form-select" onchange="handleMonthlyPlanSelect(this)">
                             <option value="">-- Choose Monthly Plan {{ $isStratMandatory ? '' : '(Optional)' }} --</option>
                             @foreach($monthlyPlans as $mp)
-                                <option value="{{ $mp->id }}" data-type="{{ $mp->plan_type }}" data-dod="{{ e($mp->definition_of_done) }}" data-target="{{ e($mp->monthly_target) }}">
-                                    [{{ $mp->plan_type }}] {{ $mp->title }} (Target: {{ $mp->monthly_target }})
+                                <option value="{{ $mp->id }}" data-department-id="{{ $mp->department_id }}" data-type="{{ $mp->plan_type }}" data-dod="{{ e($mp->definition_of_done) }}" data-target="{{ e($mp->monthly_target) }}">
+                                    [{{ $mp->plan_type === 'GM_ADDED' ? 'GM Added' : $mp->plan_type }}] {{ $mp->title }} (Target: {{ $mp->monthly_target }})
                                 </option>
                             @endforeach
                         </select>
                         <div class="small text-muted mt-1">Select the monthly plan this weekly task executes.</div>
                     
-                        <input type="hidden" name="plan_type" id="taskPlanTypeSelect" value="OPERATIONAL">
+                        <input type="hidden" name="plan_type" id="taskPlanTypeSelect" value="{{ $defaultGmAdded ? 'GM_ADDED' : 'OPERATIONAL' }}">
                     </div>
 
                     <!-- Step 3: Task Title -->
@@ -527,6 +608,7 @@
     </div>
 </div>
 
+@if($department)
 <!-- Modal: Submit Weekly Plan to GM -->
 <div class="modal fade" id="submitWeeklyPlanModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg">
@@ -730,6 +812,7 @@
         </div>
     </div>
 </div>
+@endif
 
 <!-- Modal: GM Weekly Task Comment (Inline Feedback) -->
 <div class="modal fade" id="gmCommentWeeklyTaskModal" tabindex="-1" aria-hidden="true">
@@ -762,8 +845,8 @@
     </div>
 </div>
 
-@if(auth()->user()->isSuperAdmin())
-<!-- Modal: Admin Edit Weekly Task -->
+@if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
+<!-- Modal: Admin/GM Edit Weekly Task -->
 <div class="modal fade" id="editWeeklyTaskModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg">
         <div class="modal-content border-0 shadow">
@@ -772,14 +855,14 @@
                 @method('PUT')
                 <div class="modal-header bg-primary text-white">
                     <h5 class="modal-title fw-bold fs-6">
-                        <i class="fas fa-edit me-2"></i> Edit Weekly Task (Admin Control)
+                        <i class="fas fa-edit me-2"></i> Edit Weekly Task
                     </h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body p-4">
                     <div class="alert alert-info py-2 px-3 small mb-3 border-0">
                         <i class="fas fa-shield-halved me-1"></i>
-                        <strong>Administrator Permission:</strong> As an Administrator, you can modify weekly task details, re-link to parent monthly plans, or update targets and responsible owners.
+                        <strong>{{ auth()->user()->isSuperAdmin() ? 'Administrator Permission' : 'GM Permission' }}:</strong> Modify weekly task details, parent monthly plan links, targets, or responsible owners.
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-bold text-secondary text-uppercase">Task Title <span class="text-danger">*</span></label>
@@ -791,6 +874,7 @@
                             <select name="plan_type" id="editTaskPlanType" class="form-select">
                                 <option value="OPERATIONAL">OPERATIONAL</option>
                                 <option value="STRATEGY">STRATEGY</option>
+                                <option value="GM_ADDED">GM ADDED</option>
                             </select>
                         </div>
                         <div class="col-md-6">
@@ -808,7 +892,7 @@
                             <option value="">-- Standalone / Operational --</option>
                             @foreach($monthlyPlans as $mp)
                                 <option value="{{ $mp->id }}">
-                                    [{{ $mp->plan_type }}] {{ $mp->title }}
+                                    [{{ $mp->plan_type === 'GM_ADDED' ? 'GM Added' : $mp->plan_type }}] {{ $mp->title }}
                                 </option>
                             @endforeach
                         </select>
@@ -849,23 +933,73 @@
 <script>
     setupLiveSearch('weeklyTaskSearchInput', 'weeklyTasksTable');
 
+    function filterModalMonthlyPlans() {
+        const deptSelect = document.getElementById('createTaskDepartmentSelect');
+        const planSelect = document.getElementById('taskMonthlyPlanSelect');
+        if (!planSelect || !deptSelect) return;
+
+        const selectedDeptId = deptSelect.value;
+        Array.from(planSelect.options).forEach(opt => {
+            if (!opt.value) {
+                opt.hidden = false;
+                opt.disabled = false;
+                return;
+            }
+            const optDept = opt.getAttribute('data-department-id') || '';
+            const match = !selectedDeptId || optDept === selectedDeptId;
+            opt.hidden = !match;
+            opt.disabled = !match;
+        });
+
+        if (planSelect.selectedIndex > 0 && planSelect.options[planSelect.selectedIndex].disabled) {
+            planSelect.value = '';
+        }
+        toggleWeeklyTaskType();
+    }
+
     function toggleWeeklyTaskType() {
         const plannedRadio = document.getElementById('taskTypePlanned');
-        const isPlanned = plannedRadio ? plannedRadio.checked : true;
+        const gmAddedRadio = document.getElementById('taskTypeGmAdded');
+        const isGmAdded = gmAddedRadio ? gmAddedRadio.checked : false;
+        const isPlanned = plannedRadio ? plannedRadio.checked : !isGmAdded;
         const monthlyWrapper = document.getElementById('taskMonthlyPlanWrapper');
         const planSelect = document.getElementById('taskMonthlyPlanSelect');
         const typeSelect = document.getElementById('taskPlanTypeSelect');
-        const hasPlans = planSelect && planSelect.options.length > 1;
+        const badgeEl = document.getElementById('taskMonthlyPlanBadge');
+        const hasPlans = planSelect && Array.from(planSelect.options).some(opt => opt.value && !opt.disabled);
         const isStratMandatory = {{ $isStratMandatory ? 'true' : 'false' }};
 
         if (monthlyWrapper) {
-            monthlyWrapper.style.display = isPlanned ? '' : 'none';
+            monthlyWrapper.style.display = (isPlanned || isGmAdded) ? '' : 'none';
+        }
+        if (badgeEl) {
+            if (isGmAdded) {
+                badgeEl.className = 'badge bg-secondary-subtle text-secondary ms-1';
+                badgeEl.textContent = 'Optional for GM Added';
+            } else if (isStratMandatory) {
+                badgeEl.className = 'badge bg-danger-subtle text-danger ms-1';
+                badgeEl.textContent = 'Mandatory for Planned';
+            } else {
+                badgeEl.className = 'badge bg-secondary-subtle text-secondary ms-1';
+                badgeEl.textContent = 'Optional';
+            }
         }
         if (planSelect) {
             planSelect.required = isPlanned && isStratMandatory && hasPlans;
-            if (!isPlanned) {
+            if (!isPlanned && !isGmAdded) {
                 planSelect.value = '';
-                if (typeSelect) typeSelect.value = 'OPERATIONAL';
+            }
+        }
+        if (typeSelect) {
+            if (isGmAdded) {
+                typeSelect.value = 'GM_ADDED';
+            } else if (!isPlanned) {
+                typeSelect.value = 'OPERATIONAL';
+            } else if (planSelect && planSelect.value) {
+                const selOpt = planSelect.options[planSelect.selectedIndex];
+                typeSelect.value = selOpt ? (selOpt.getAttribute('data-type') || 'OPERATIONAL') : 'OPERATIONAL';
+            } else if (typeSelect.value === 'GM_ADDED') {
+                typeSelect.value = 'OPERATIONAL';
             }
         }
     }
@@ -890,7 +1024,7 @@
     function openEditWeeklyTaskModal(data) {
         const form = document.getElementById('editWeeklyTaskForm');
         if (!form) return;
-        form.action = "/weekly/tasks/" + data.id;
+        form.action = "{{ url('/weekly/tasks') }}/" + data.id;
         document.getElementById('editTaskTitle').value = data.title || '';
         document.getElementById('editTaskPlanType').value = data.plan_type || 'OPERATIONAL';
         document.getElementById('editTaskPriority').value = data.priority || 'MEDIUM';
@@ -909,9 +1043,14 @@
         const planType = selectedOpt ? selectedOpt.getAttribute('data-type') : null;
         const dod = selectedOpt ? selectedOpt.getAttribute('data-dod') : null;
         const typeSelect = document.getElementById('taskPlanTypeSelect');
+        const gmAddedRadio = document.getElementById('taskTypeGmAdded');
         const targetInput = document.getElementById('taskTargetInput');
-        if (typeSelect && planType) {
-            typeSelect.value = planType;
+        if (typeSelect) {
+            if (gmAddedRadio && gmAddedRadio.checked) {
+                typeSelect.value = 'GM_ADDED';
+            } else if (planType) {
+                typeSelect.value = planType;
+            }
         }
         if (targetInput) {
             if (dod && dod.trim() !== '') {
@@ -980,12 +1119,12 @@
     }
 
     document.addEventListener('DOMContentLoaded', function() {
-        toggleWeeklyTaskType();
+        filterModalMonthlyPlans();
         initTaskBulkSelection();
         const createModal = document.getElementById('createTaskModal');
         if (createModal) {
             createModal.addEventListener('shown.bs.modal', function () {
-                toggleWeeklyTaskType();
+                filterModalMonthlyPlans();
                 const targetInput = document.getElementById('taskTargetInput');
                 if (targetInput) {
                     targetInput.value = '';
@@ -996,7 +1135,7 @@
                 const form = createModal.querySelector('form');
                 if (form) {
                     form.reset();
-                    toggleWeeklyTaskType();
+                    filterModalMonthlyPlans();
                 }
                 const targetInput = document.getElementById('taskTargetInput');
                 if (targetInput) {

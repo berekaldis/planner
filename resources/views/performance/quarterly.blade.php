@@ -1,6 +1,6 @@
 @extends('layouts.app')
 
-@section('title', 'Quarterly Performance - ' . $department->department_name)
+@section('title', 'Quarterly Performance' . ($department ? ' - ' . $department->department_name : ' - All Departments'))
 
 @section('content')
 <style>
@@ -79,17 +79,24 @@
             <span class="text-dark small fw-semibold">{{ $quarterInfo['name'] }} ({{ implode(' - ', [$quarterMonths[0], $quarterMonths[2]]) }})</span>
         </div>
         <h4 class="fw-bold text-dark mb-0">
-            {{ $department->department_name }} <span class="text-muted fw-normal fs-6">({{ $department->department_code }})</span>
+            @if($department)
+                {{ $department->department_name }} <span class="text-muted fw-normal fs-6">({{ $department->department_code }})</span>
+            @else
+                All Departments <span class="text-muted fw-normal fs-6">(Select Department)</span>
+            @endif
         </h4>
     </div>
 
     <!-- Period & Dept Selectors -->
     <div class="d-flex flex-wrap align-items-center gap-2">
         <form method="GET" action="{{ route('performance.quarterly') }}" id="filterForm" class="d-flex align-items-center gap-2">
-            @if($allDepartments->count() > 1)
-                <select name="department_id" class="form-select form-select-sm" onchange="this.form.submit()" style="max-width: 200px;">
+            @if(auth()->user()->canAccessAllDepartments() || $allDepartments->count() > 1)
+                <select name="department_id" class="form-select form-select-sm" onchange="this.form.submit()" style="max-width: 220px;">
+                    @if(auth()->user()->canAccessAllDepartments())
+                        <option value="" {{ !$department ? 'selected' : '' }}>-- Select Department --</option>
+                    @endif
                     @foreach($allDepartments as $d)
-                        <option value="{{ $d->id }}" {{ $d->id == $department->id ? 'selected' : '' }}>
+                        <option value="{{ $d->id }}" {{ ($department && $d->id == $department->id) ? 'selected' : '' }}>
                             {{ $d->department_name }}
                         </option>
                     @endforeach
@@ -105,28 +112,65 @@
             </select>
         </form>
 
-        <a href="{{ route('quarterly.voucher', ['department_id' => $department->id, 'year' => $selectedYear, 'quarter' => $selectedQuarter]) }}" 
-           class="btn btn-sm btn-outline-primary" target="_blank" title="Print/View Cryptographically Verified Voucher">
-            <i class="fas fa-receipt me-1"></i> Voucher
-        </a>
+        @if($department)
+            <a href="{{ route('quarterly.voucher', ['department_id' => $department->id, 'year' => $selectedYear, 'quarter' => $selectedQuarter]) }}" 
+               class="btn btn-sm btn-outline-primary" target="_blank" title="Print/View Cryptographically Verified Voucher">
+                <i class="fas fa-receipt me-1"></i> Voucher
+            </a>
 
-        <a href="{{ route('performance.quarterly.export', ['department_id' => $department->id, 'year' => $selectedYear, 'quarter' => $selectedQuarter]) }}" 
-           class="btn btn-sm btn-outline-success" title="Download Excel Sheet">
-            <i class="fas fa-file-excel me-1"></i> Excel
-        </a>
+            <a href="{{ route('performance.quarterly.export', ['department_id' => $department->id, 'year' => $selectedYear, 'quarter' => $selectedQuarter]) }}" 
+               class="btn btn-sm btn-outline-success" title="Download Excel Sheet">
+                <i class="fas fa-file-excel me-1"></i> Excel
+            </a>
+        @endif
     </div>
 </div>
 
 <!-- Quarter Navigation Pills -->
 <div class="d-flex flex-wrap gap-2 mb-3">
     @foreach($quarters as $qCode => $qData)
-        <a href="{{ route('performance.quarterly', ['department_id' => $department->id, 'year' => $selectedYear, 'quarter' => $qCode]) }}" 
+        <a href="{{ route('performance.quarterly', array_filter(['department_id' => $department?->id, 'year' => $selectedYear, 'quarter' => $qCode])) }}" 
            class="quarter-pill {{ $selectedQuarter === $qCode ? 'active' : '' }}">
             <span>{{ $qData['label'] }} &bull; {{ $qData['name'] }}</span>
             <span class="badge bg-secondary-subtle text-secondary small">{{ $qData['months'][0] }}–{{ $qData['months'][2] }}</span>
         </a>
     @endforeach
 </div>
+
+@if(!$department)
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center">
+            <h6 class="fw-bold mb-0 text-dark">
+                <i class="fas fa-building text-warning me-2"></i> Select a Department — {{ $quarterInfo['label'] }} ({{ $selectedYear }})
+            </h6>
+            <span class="badge bg-light text-secondary border">{{ $allDepartments->count() }} Departments (Sorted by Name)</span>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Department</th>
+                        <th>Code</th>
+                        <th class="text-end">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($allDepartments as $dItem)
+                        <tr>
+                            <td><strong class="text-dark">{{ $dItem->department_name }}</strong></td>
+                            <td><span class="badge bg-light text-secondary border">{{ $dItem->department_code }}</span></td>
+                            <td class="text-end">
+                                <a href="{{ route('performance.quarterly', ['department_id' => $dItem->id, 'year' => $selectedYear, 'quarter' => $selectedQuarter]) }}" class="btn btn-xs btn-kaldis">
+                                    Open Quarterly Sheet <i class="fas fa-arrow-right ms-1"></i>
+                                </a>
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+    </div>
+@else
 
 <!-- Executive Summary Metric Tiles -->
 <div class="row g-3 mb-4">
@@ -371,13 +415,19 @@
                                             <!-- Col 2: Type & Goal -->
                                             <td>
                                                 <div>
-                                                    <span class="badge {{ $plan->plan_type === 'STRATEGY' ? 'bg-purple-subtle text-purple border' : 'bg-primary-subtle text-primary border' }}" style="font-size: 0.68rem;">
-                                                        {{ $plan->plan_type }}
-                                                    </span>
+                                                    @if($plan->plan_type === 'GM_ADDED')
+                                                        <span class="badge bg-warning-subtle text-dark border border-warning" style="font-size: 0.68rem;">
+                                                            GM Added
+                                                        </span>
+                                                    @else
+                                                        <span class="badge {{ $plan->plan_type === 'STRATEGY' ? 'bg-purple-subtle text-purple border' : 'bg-primary-subtle text-primary border' }}" style="font-size: 0.68rem;">
+                                                            {{ $plan->plan_type }}
+                                                        </span>
+                                                    @endif
                                                 </div>
                                                 @if($plan->annualGoal)
-                                                    <div class="text-primary small fw-semibold text-truncate mt-0.5" style="max-width: 130px;" title="{{ $plan->annualGoal->code }}: {{ $plan->annualGoal->title }}">
-                                                        <i class="fas fa-bullseye me-1"></i>{{ $plan->annualGoal->code }}
+                                                    <div class="text-primary small fw-semibold text-truncate mt-0.5" style="max-width: 130px;" title="{{ $plan->annualGoal->goal_code }}: {{ $plan->annualGoal->goal_title }}">
+                                                        <i class="fas fa-bullseye me-1"></i>{{ $plan->annualGoal->goal_code }}
                                                     </div>
                                                 @endif
                                             </td>
@@ -551,7 +601,7 @@
                         <select name="annual_goal_id" id="modalAnnualGoalId" class="form-select form-select-sm">
                             <option value="">-- Select Annual Strategic Goal --</option>
                             @foreach($annualGoals as $g)
-                                <option value="{{ $g->id }}">{{ $g->code }} - {{ $g->title }}</option>
+                                <option value="{{ $g->id }}">{{ $g->goal_code }} - {{ $g->goal_title }}</option>
                             @endforeach
                         </select>
                     </div>
@@ -630,6 +680,7 @@
         </div>
     </div>
 </div>
+@endif
 
 <script>
 function openAddPlanModal(month) {

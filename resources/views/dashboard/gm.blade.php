@@ -261,6 +261,10 @@
                                                     Delay Decision
                                                 </button>
                                             @endif
+                                            <a href="{{ route('monthly.plans', ['department_id' => $dept->id, 'year' => $selectedYear, 'month' => $selectedMonth]) }}" 
+                                               class="btn btn-xs btn-outline-primary">
+                                                Manage
+                                            </a>
                                             <a href="{{ route('monthly.voucher', ['department_id' => $dept->id, 'year' => $selectedYear, 'month' => $selectedMonth]) }}" 
                                                class="btn btn-xs btn-outline-secondary">
                                                 Voucher
@@ -405,6 +409,10 @@
                                                     Delay Decision
                                                 </button>
                                             @endif
+                                            <a href="{{ route('weekly.performance', ['department_id' => $dept->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" 
+                                               class="btn btn-xs btn-outline-primary">
+                                                Edit / Review
+                                            </a>
                                             <a href="{{ route('weekly.voucher', ['department_id' => $dept->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" 
                                                class="btn btn-xs btn-outline-secondary">
                                                 Voucher
@@ -526,6 +534,10 @@
                                                     Delay Decision
                                                 </button>
                                             @endif
+                                            <a href="{{ route('weekly.plans', ['department_id' => $dept->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" 
+                                               class="btn btn-xs btn-outline-primary">
+                                                Manage
+                                            </a>
                                             <a href="{{ route('weekly.voucher', ['department_id' => $dept->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek, 'type' => 'plan']) }}" 
                                                class="btn btn-xs btn-outline-secondary">
                                                 Voucher
@@ -610,9 +622,13 @@
                                         <span class="badge bg-light text-secondary border font-monospace">{{ $plan->department->department_code ?? 'DEPT' }}</span>
                                     </td>
                                     <td>
-                                        <span class="badge {{ $plan->plan_type === 'STRATEGY' ? 'bg-primary-subtle text-primary' : 'bg-light text-secondary border' }} small">
-                                            {{ $plan->plan_type === 'STRATEGY' ? 'Strategy' : 'Ops' }}
-                                        </span>
+                                        @if($plan->plan_type === 'STRATEGY')
+                                            <span class="badge bg-primary-subtle text-primary small">Strategy</span>
+                                        @elseif($plan->plan_type === 'GM_ADDED')
+                                            <span class="badge bg-warning-subtle text-dark border border-warning small">GM Added</span>
+                                        @else
+                                            <span class="badge bg-light text-secondary border small">Ops</span>
+                                        @endif
                                     </td>
                                     <td>
                                         @if($plan->annualGoal)
@@ -637,7 +653,7 @@
                                     </td>
                                     <td class="text-center">
                                         <div class="d-inline-flex align-items-center gap-1">
-                                            @if(auth()->user()->isSuperAdmin())
+                                            @if(auth()->user()->isSuperAdmin() || (auth()->user()->isGM() && ($plan->plan_type === 'GM_ADDED' || $plan->created_by === auth()->id())))
                                                 <button type="button" class="btn btn-xs btn-outline-primary py-0.5 px-1.5" 
                                                         onclick="openEditMonthlyPlanModal({{ json_encode([
                                                             'id' => $plan->id,
@@ -650,7 +666,7 @@
                                                             'responsible_person' => $plan->responsible_person,
                                                             'description' => $plan->description,
                                                         ]) }})" 
-                                                        title="Admin: Edit Monthly Plan">
+                                                        title="Edit Monthly Plan">
                                                     <i class="fas fa-edit"></i>
                                                 </button>
                                             @endif
@@ -784,8 +800,8 @@
     </div>
 </div>
 
-@if(auth()->user()->isSuperAdmin())
-<!-- Modal: Admin Edit Monthly Plan -->
+@if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
+<!-- Modal: Admin/GM Edit Monthly Plan -->
 <div class="modal fade" id="editMonthlyPlanModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg">
         <div class="modal-content border-0 shadow">
@@ -794,14 +810,14 @@
                 @method('PUT')
                 <div class="modal-header bg-primary text-white">
                     <h5 class="modal-title fw-bold fs-6">
-                        <i class="fas fa-edit me-2"></i> Edit Monthly Plan (Admin Control)
+                        <i class="fas fa-edit me-2"></i> Edit Monthly Plan
                     </h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body p-4">
                     <div class="alert alert-info py-2 px-3 small mb-3 border-0">
                         <i class="fas fa-shield-halved me-1"></i>
-                        <strong>Administrator Permission:</strong> As an Administrator, you can modify monthly plan titles, targets, strategic linkages, and definitions of done.
+                        <strong>{{ auth()->user()->isSuperAdmin() ? 'Administrator Permission' : 'GM Permission' }}:</strong> Modify monthly plan titles, targets, strategic linkages, and definitions of done.
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-bold text-secondary text-uppercase">Plan Title <span class="text-danger">*</span></label>
@@ -813,6 +829,7 @@
                             <select name="plan_type" id="editPlanType" class="form-select" onchange="toggleEditPlanType(this.value)">
                                 <option value="OPERATIONAL">OPERATIONAL</option>
                                 <option value="STRATEGY">STRATEGY</option>
+                                <option value="GM_ADDED">GM ADDED</option>
                             </select>
                         </div>
                         <div class="col-md-6">
@@ -988,7 +1005,7 @@ function toggleEditPlanType(val) {
 function openEditMonthlyPlanModal(data) {
     const form = document.getElementById('editMonthlyPlanForm');
     if (!form) return;
-    form.action = "/monthly/plans/" + data.id;
+    form.action = "{{ url('/monthly/plans') }}/" + data.id;
     document.getElementById('editPlanTitle').value = data.title || '';
     document.getElementById('editPlanType').value = data.plan_type || 'OPERATIONAL';
     document.getElementById('editPlanPriority').value = data.priority || 'MEDIUM';

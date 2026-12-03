@@ -22,14 +22,6 @@ class QuarterlyPerformanceController extends Controller
     public function index(Request $request)
     {
         $user = Auth::user();
-        $deptId = (int)$request->query('department_id', $user->department_id ?: 1);
-
-        if (!$user->canAccessAllDepartments() && $user->department_id != $deptId) {
-            $deptId = $user->department_id;
-        }
-
-        $department = Department::findOrFail($deptId);
-
         $selectedYear = $request->query('year', kaldis_setting('current_planning_year', config('kaldis.current_planning_year')));
         $quarters = get_ethiopian_quarters();
         $selectedQuarter = $request->query('quarter', 'Q1');
@@ -41,79 +33,104 @@ class QuarterlyPerformanceController extends Controller
         $quarterInfo = $quarters[$selectedQuarter];
         $quarterMonths = $quarterInfo['months'];
 
-        // Retrieve all monthly plans for the 3 months of the selected quarter
-        $plans = MonthlyPlan::with(['annualGoal', 'weeklyTasks.result'])
-            ->where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->whereIn('month', $quarterMonths)
-            ->orderByRaw("FIELD(month, '" . implode("','", $quarterMonths) . "')")
-            ->orderBy('plan_type', 'desc')
-            ->orderBy('id')
-            ->get();
-
-        // Retrieve existing Quarterly Submission record if exists
-        $submission = QuarterlySubmission::with(['submitter', 'reviewer'])
-            ->where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('quarter', $selectedQuarter)
-            ->first();
-
-        // Active annual strategy goals available for this department
-        $annualGoals = AnnualGoal::where('status', 'ACTIVE')
-            ->where('year', $selectedYear)
-            ->where(function ($query) use ($deptId) {
-                $query->where('responsible_department_id', $deptId)
-                      ->orWhereNull('responsible_department_id');
-            })
-            ->orderBy('goal_code')
-            ->get();
-
-        // Calculate performance metrics across the 3 months
-        $totalPlans = $plans->count();
-        $donePlans = $plans->filter(fn($p) => $p->performance_status === 'DONE')->count();
-        $partialPlans = $plans->filter(fn($p) => $p->performance_status === 'PARTIAL')->count();
-        $notDonePlans = $plans->filter(fn($p) => $p->performance_status === 'NOT_DONE')->count();
-        $pendingPlans = $totalPlans - ($donePlans + $partialPlans + $notDonePlans);
-
-        if ($totalPlans > 0) {
-            $sumPct = $plans->sum(function ($p) {
-                if ($p->achievement_percentage > 0) {
-                    return min(100, (int)$p->achievement_percentage);
-                }
-                return match ($p->performance_status) {
-                    'DONE' => 100,
-                    'PARTIAL' => 50,
-                    default => 0,
-                };
-            });
-            $avgCompletionRate = round($sumPct / $totalPlans, 1);
+        if ($user->canAccessAllDepartments()) {
+            $departments = Department::where('active', 1)->orderBy('department_name')->get();
+            $requestedDeptId = $request->query('department_id');
+            $deptId = !empty($requestedDeptId) ? (int)$requestedDeptId : null;
         } else {
-            $avgCompletionRate = 0.00;
+            $deptId = $user->department_id;
+            $departments = Department::where('id', $deptId)->get();
         }
-
-        // Monthly Plans grouped by month
-        $plansByMonth = [];
-        foreach ($quarterMonths as $m) {
-            $plansByMonth[$m] = $plans->where('month', $m);
-        }
-
-        // Weekly Tasks stats rollup for context
-        $weeklyStats = DB::table('weekly_tasks as wt')
-            ->leftJoin('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
-            ->where('wt.department_id', $deptId)
-            ->where('wt.year', $selectedYear)
-            ->whereIn('wt.month', $quarterMonths)
-            ->selectRaw("
-                COUNT(wt.id) as total_tasks,
-                SUM(CASE WHEN wtr.result = 'DONE' THEN 1 ELSE 0 END) as done_tasks,
-                SUM(CASE WHEN wtr.result = 'NOT_DONE' THEN 1 ELSE 0 END) as not_done_tasks
-            ")
-            ->first();
-
-        $departments = $user->canAccessAllDepartments()
-            ? Department::where('active', 1)->orderBy('department_name')->get()
-            : collect([$department]);
         $allDepartments = $departments;
+
+        $department = $deptId ? Department::findOrFail($deptId) : null;
+
+        if ($department) {
+            // Retrieve all monthly plans for the 3 months of the selected quarter
+            $plans = MonthlyPlan::with(['annualGoal', 'weeklyTasks.result'])
+                ->where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->whereIn('month', $quarterMonths)
+                ->orderByRaw("FIELD(month, '" . implode("','", $quarterMonths) . "')")
+                ->orderBy('plan_type', 'desc')
+                ->orderBy('id')
+                ->get();
+
+            // Retrieve existing Quarterly Submission record if exists
+            $submission = QuarterlySubmission::with(['submitter', 'reviewer'])
+                ->where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('quarter', $selectedQuarter)
+                ->first();
+
+            // Active annual strategy goals available for this department (including co-owned pivot goals)
+            $annualGoals = AnnualGoal::where('status', 'ACTIVE')
+                ->where('year', $selectedYear)
+                ->where(function ($query) use ($deptId) {
+                    $query->where('responsible_department_id', $deptId)
+                          ->orWhereNull('responsible_department_id')
+                          ->orWhereHas('departments', fn($q) => $q->where('departments.id', $deptId));
+                })
+                ->orderBy('goal_code')
+                ->get();
+
+            // Calculate performance metrics across the 3 months
+            $totalPlans = $plans->count();
+            $donePlans = $plans->filter(fn($p) => $p->performance_status === 'DONE')->count();
+            $partialPlans = $plans->filter(fn($p) => $p->performance_status === 'PARTIAL')->count();
+            $notDonePlans = $plans->filter(fn($p) => $p->performance_status === 'NOT_DONE')->count();
+            $pendingPlans = $totalPlans - ($donePlans + $partialPlans + $notDonePlans);
+
+            if ($totalPlans > 0) {
+                $sumPct = $plans->sum(function ($p) {
+                    if ($p->achievement_percentage > 0) {
+                        return min(100, (int)$p->achievement_percentage);
+                    }
+                    return match ($p->performance_status) {
+                        'DONE' => 100,
+                        'PARTIAL' => 50,
+                        default => 0,
+                    };
+                });
+                $avgCompletionRate = round($sumPct / $totalPlans, 1);
+            } else {
+                $avgCompletionRate = 0.00;
+            }
+
+            // Monthly Plans grouped by month
+            $plansByMonth = [];
+            foreach ($quarterMonths as $m) {
+                $plansByMonth[$m] = $plans->where('month', $m);
+            }
+
+            // Weekly Tasks stats rollup for context
+            $weeklyStats = DB::table('weekly_tasks as wt')
+                ->leftJoin('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
+                ->where('wt.department_id', $deptId)
+                ->where('wt.year', $selectedYear)
+                ->whereIn('wt.month', $quarterMonths)
+                ->selectRaw("
+                    COUNT(wt.id) as total_tasks,
+                    SUM(CASE WHEN wtr.result = 'DONE' THEN 1 ELSE 0 END) as done_tasks,
+                    SUM(CASE WHEN wtr.result = 'NOT_DONE' THEN 1 ELSE 0 END) as not_done_tasks
+                ")
+                ->first();
+        } else {
+            $plans = collect();
+            $submission = null;
+            $annualGoals = collect();
+            $totalPlans = 0;
+            $donePlans = 0;
+            $partialPlans = 0;
+            $notDonePlans = 0;
+            $pendingPlans = 0;
+            $avgCompletionRate = 0.00;
+            $plansByMonth = [];
+            foreach ($quarterMonths as $m) {
+                $plansByMonth[$m] = collect();
+            }
+            $weeklyStats = (object)['total_tasks' => 0, 'done_tasks' => 0, 'not_done_tasks' => 0];
+        }
 
         return view('performance.quarterly', compact(
             'department',
@@ -494,13 +511,18 @@ class QuarterlyPerformanceController extends Controller
     /**
      * Export Quarterly Performance Data to Excel (UTF-8 CSV format)
      */
-    public function exportExcel(Request $request): StreamedResponse
+    public function exportExcel(Request $request): StreamedResponse|\Illuminate\Http\RedirectResponse
     {
         $user = Auth::user();
-        $deptId = (int)$request->query('department_id', $user->department_id ?: 1);
-
-        if (!$user->canAccessAllDepartments() && $user->department_id != $deptId) {
-            $deptId = $user->department_id;
+        $requestedDeptId = $request->query('department_id');
+        if ($user->canAccessAllDepartments()) {
+            $deptId = !empty($requestedDeptId) ? (int)$requestedDeptId : 0;
+            if ($deptId <= 0) {
+                return redirect()->route('performance.quarterly')
+                    ->with('info', 'Please select a department first to export its quarterly performance.');
+            }
+        } else {
+            $deptId = (int)$user->department_id;
         }
 
         $department = Department::findOrFail($deptId);

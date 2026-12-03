@@ -362,6 +362,20 @@ class AppServiceProvider extends ServiceProvider
                 Cache::forever('schema_plan_text_columns_v2', true);
             }
 
+            // Auto-heal schema: widen monthly_plans.plan_type and weekly_tasks types to VARCHAR(50) to support GM_ADDED
+            if (!Cache::has('schema_monthly_plans_plan_type_varchar_v1')) {
+                if (Schema::hasTable('monthly_plans')) {
+                    try { DB::statement("ALTER TABLE `monthly_plans` MODIFY COLUMN `plan_type` VARCHAR(50) NOT NULL DEFAULT 'OPERATIONAL'"); } catch (\Throwable $e) {}
+                }
+                if (Schema::hasTable('weekly_tasks')) {
+                    try {
+                        DB::statement("ALTER TABLE `weekly_tasks` MODIFY COLUMN `plan_type` VARCHAR(50) NOT NULL DEFAULT 'OPERATIONAL'");
+                        DB::statement("ALTER TABLE `weekly_tasks` MODIFY COLUMN `task_type` VARCHAR(50) NOT NULL DEFAULT 'PLANNED'");
+                    } catch (\Throwable $e) {}
+                }
+                Cache::forever('schema_monthly_plans_plan_type_varchar_v1', true);
+            }
+
             // Auto-heal schema & department goal assignments for BI, F&B, and DGM
             if (!Cache::has('auto_heal_bi_fb_dgm_goals_v4')) {
                 if (Schema::hasTable('monthly_strategy_activations')) {
