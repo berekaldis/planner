@@ -263,9 +263,23 @@ class PerformanceController extends Controller
         }
 
         $status = $validated['result'];
-        $explanation = $validated['not_done_explanation'] ?? ($validated['reason_explanation'] ?? null);
+        $explanation = trim((string)($validated['not_done_explanation'] ?? ($validated['reason_explanation'] ?? '')));
+        if ($status === 'NOT_DONE' && $explanation === '') {
+            $msg = 'Please provide a reason why the performance status is being set to NOT DONE.';
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $msg,
+                    'errors' => ['not_done_explanation' => [$msg]],
+                ], 422);
+            }
+            return back()->withInput()->withErrors(['not_done_explanation' => $msg])->with('error', $msg);
+        }
+
         $deadline = $validated['expected_completion_date'] ?? ($validated['next_action_deadline'] ?? null);
         $comment = $validated['comment'] ?? null;
+
+        $previousStatus = $taskResult ? $taskResult->result : null;
 
         if (!$taskResult) {
             $taskId = $validated['weekly_task_id'] ?? $id;
@@ -330,9 +344,39 @@ class PerformanceController extends Controller
         AuditLog::log(
             $actorAction,
             'performance',
-            "{$actorTitle} {$user->name} updated performance evaluation for task #{$taskResult->weekly_task_id} to {$status}",
+            "{$actorTitle} {$user->name} updated performance evaluation for task #{$taskResult->weekly_task_id} to {$status}" . ($status === 'NOT_DONE' ? " (Reason: {$explanation})" : ''),
             $taskResult->id
         );
+
+        if ($taskResult->department_id && ($previousStatus !== $status || $status === 'NOT_DONE')) {
+            $taskModel = $taskResult->task ?: WeeklyTask::find($taskResult->weekly_task_id);
+            $deptModel = Department::find($taskResult->department_id);
+            $deptCode = $deptModel->department_code ?? "Dept #{$taskResult->department_id}";
+            $taskTitleText = $taskModel ? $taskModel->task_title : "Task #{$taskResult->weekly_task_id}";
+            $statusDisplay = $status === 'NOT_DONE' ? '🔴 NOT DONE' : '✅ DONE';
+            $targetUrl = route('weekly.performance', [
+                'department_id' => $taskResult->department_id,
+                'year' => $taskResult->year,
+                'month' => $taskResult->month,
+                'week' => $taskResult->week_number,
+            ]);
+            $msgBody = "{$actorTitle} updated the performance evaluation for <b>Week {$taskResult->week_number} ({$taskResult->month} {$taskResult->year})</b>:\n\n"
+                . "• <b>Task:</b> " . htmlspecialchars($taskTitleText, ENT_QUOTES, 'UTF-8') . "\n"
+                . "• <b>Status:</b> <b>{$statusDisplay}</b>\n";
+            if ($status === 'NOT_DONE' && $explanation !== '') {
+                $msgBody .= "• <b>Reason:</b> " . htmlspecialchars($explanation, ENT_QUOTES, 'UTF-8') . "\n";
+            } elseif ($status === 'DONE' && !empty($comment)) {
+                $msgBody .= "• <b>Note:</b> " . htmlspecialchars($comment, ENT_QUOTES, 'UTF-8') . "\n";
+            }
+            $msgBody .= "• <b>By:</b> " . htmlspecialchars($user->full_name ?: $user->username, ENT_QUOTES, 'UTF-8');
+
+            notify_department_head(
+                (int) $taskResult->department_id,
+                "Performance Status Updated ({$deptCode} - W{$taskResult->week_number}): " . ($status === 'NOT_DONE' ? 'NOT DONE' : 'DONE'),
+                $msgBody,
+                $targetUrl
+            );
+        }
 
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([

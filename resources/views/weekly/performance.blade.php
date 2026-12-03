@@ -841,12 +841,12 @@
                     <!-- Fields for NOT_DONE -->
                     <div id="adminNotDoneSection" class="mb-3" style="display: none;">
                         <div class="mb-3">
-                            <label class="form-label small fw-bold text-secondary text-uppercase">Detailed Explanation</label>
-                            <textarea name="not_done_explanation" id="adminEditExplanation" class="form-control" rows="2" placeholder="Specific explanation of why the target was not reached..."></textarea>
+                            <label class="form-label small fw-bold text-secondary text-uppercase">Reason Why Status is NOT DONE <span class="text-danger">*</span></label>
+                            <textarea name="not_done_explanation" id="adminEditExplanation" class="form-control" rows="2" placeholder="Specify why this task is being marked as NOT DONE..."></textarea>
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label small fw-bold text-secondary text-uppercase">Corrective Next Action</label>
+                            <label class="form-label small fw-bold text-secondary text-uppercase">Corrective Next Action <span class="text-muted fw-normal text-lowercase">(optional)</span></label>
                             <textarea name="next_action" id="adminEditNextAction" class="form-control" rows="2" placeholder="What specific action will be taken to resolve this?"></textarea>
                         </div>
 
@@ -913,14 +913,32 @@
     function toggleAdminPerfFields(status) {
         const doneSec = document.getElementById('adminDoneSection');
         const notDoneSec = document.getElementById('adminNotDoneSection');
+        const explanationInput = document.getElementById('adminEditExplanation');
         if (status === 'DONE') {
             if (doneSec) doneSec.style.display = 'block';
             if (notDoneSec) notDoneSec.style.display = 'none';
+            if (explanationInput) explanationInput.required = false;
         } else {
             if (doneSec) doneSec.style.display = 'none';
             if (notDoneSec) notDoneSec.style.display = 'block';
+            if (explanationInput) explanationInput.required = true;
         }
     }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        const adminEditForm = document.getElementById('adminEditPerfForm');
+        if (adminEditForm) {
+            adminEditForm.addEventListener('submit', function (e) {
+                const notDoneRadio = document.getElementById('adminResultNotDone');
+                const explanationInput = document.getElementById('adminEditExplanation');
+                if (notDoneRadio && notDoneRadio.checked && explanationInput && explanationInput.value.trim() === '') {
+                    e.preventDefault();
+                    explanationInput.focus();
+                    alert('Please enter the reason why you are changing the performance status to NOT DONE.');
+                }
+            });
+        }
+    });
 
     function openAdminEditPerfModal(data) {
         const form = document.getElementById('adminEditPerfForm');
