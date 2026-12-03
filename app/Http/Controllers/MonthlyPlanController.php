@@ -660,7 +660,7 @@ class MonthlyPlanController extends Controller
             'gm_comment' => 'nullable|string|max:2000',
         ]);
 
-        $plan = MonthlyPlan::findOrFail($id);
+        $plan = MonthlyPlan::with('department')->findOrFail($id);
         $comment = !empty($validated['gm_comment']) ? trim($validated['gm_comment']) : null;
 
         $plan->update([
@@ -670,6 +670,28 @@ class MonthlyPlanController extends Controller
         ]);
 
         AuditLog::log('GM_COMMENT_MONTHLY_PLAN', 'monthly_plans', "GM commented on monthly plan #{$plan->id}: {$plan->title}", $plan->id);
+
+        if (!empty($comment) && $plan->department_id) {
+            $deptCode = $plan->department->department_code ?? "Dept #{$plan->department_id}";
+            $targetUrl = route('monthly.plans', [
+                'department_id' => $plan->department_id,
+                'year' => $plan->year,
+                'month' => $plan->month,
+            ]);
+            $safeTitle = htmlspecialchars($plan->title, ENT_QUOTES, 'UTF-8');
+            $safeComment = htmlspecialchars($comment, ENT_QUOTES, 'UTF-8');
+            $safeAuthor = htmlspecialchars($user->full_name ?: $user->username, ENT_QUOTES, 'UTF-8');
+
+            notify_department_head(
+                (int) $plan->department_id,
+                "💬 GM Comment on Monthly Plan ({$deptCode})",
+                "The General Manager left feedback on a monthly plan for <b>{$plan->month} {$plan->year}</b>:\n\n"
+                    . "• <b>Plan:</b> {$safeTitle}\n"
+                    . "• <b>GM Feedback:</b> {$safeComment}\n"
+                    . "• <b>By:</b> {$safeAuthor}",
+                $targetUrl
+            );
+        }
 
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
@@ -681,6 +703,6 @@ class MonthlyPlanController extends Controller
             ]);
         }
 
-        return back()->with('success', "GM comment for monthly plan \"{$plan->title}\" saved successfully.");
+        return back()->with('success', "GM comment for monthly plan \"{$plan->title}\" saved" . (!empty($comment) ? ' and Department Head notified.' : '.'));
     }
 }

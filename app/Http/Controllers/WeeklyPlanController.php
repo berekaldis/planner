@@ -809,7 +809,7 @@ class WeeklyPlanController extends Controller
             'gm_comment' => 'nullable|string|max:2000',
         ]);
 
-        $task = WeeklyTask::findOrFail($id);
+        $task = WeeklyTask::with('department')->findOrFail($id);
         $comment = !empty($validated['gm_comment']) ? trim($validated['gm_comment']) : null;
 
         $task->update([
@@ -819,6 +819,29 @@ class WeeklyPlanController extends Controller
         ]);
 
         AuditLog::log('GM_COMMENT_WEEKLY_TASK', 'weekly_tasks', "GM commented on weekly task #{$task->id}: {$task->task_title}", $task->id);
+
+        if (!empty($comment) && $task->department_id) {
+            $deptCode = $task->department->department_code ?? "Dept #{$task->department_id}";
+            $targetUrl = route('weekly.plans', [
+                'department_id' => $task->department_id,
+                'year' => $task->year,
+                'month' => $task->month,
+                'week' => $task->week_number,
+            ]);
+            $safeTitle = htmlspecialchars($task->task_title, ENT_QUOTES, 'UTF-8');
+            $safeComment = htmlspecialchars($comment, ENT_QUOTES, 'UTF-8');
+            $safeAuthor = htmlspecialchars($user->full_name ?: $user->username, ENT_QUOTES, 'UTF-8');
+
+            notify_department_head(
+                (int) $task->department_id,
+                "💬 GM Comment on Weekly Task ({$deptCode} - W{$task->week_number})",
+                "The General Manager left feedback on a weekly task for <b>Week {$task->week_number} ({$task->month} {$task->year})</b>:\n\n"
+                    . "• <b>Task:</b> {$safeTitle}\n"
+                    . "• <b>GM Feedback:</b> {$safeComment}\n"
+                    . "• <b>By:</b> {$safeAuthor}",
+                $targetUrl
+            );
+        }
 
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
@@ -830,7 +853,7 @@ class WeeklyPlanController extends Controller
             ]);
         }
 
-        return back()->with('success', "GM comment for weekly task \"{$task->task_title}\" saved successfully.");
+        return back()->with('success', "GM comment for weekly task \"{$task->task_title}\" saved" . (!empty($comment) ? ' and Department Head notified.' : '.'));
     }
 
     public function saveResultGmComment(Request $request, $id)
@@ -844,7 +867,7 @@ class WeeklyPlanController extends Controller
             'gm_comment' => 'nullable|string|max:2000',
         ]);
 
-        $result = WeeklyTaskResult::findOrFail($id);
+        $result = WeeklyTaskResult::with(['task', 'department'])->findOrFail($id);
         $comment = !empty($validated['gm_comment']) ? trim($validated['gm_comment']) : null;
 
         $result->update([
@@ -856,6 +879,33 @@ class WeeklyPlanController extends Controller
         $taskTitle = $result->task ? $result->task->task_title : "Result #{$result->id}";
         AuditLog::log('GM_COMMENT_PERFORMANCE_RESULT', 'weekly_task_results', "GM commented on weekly performance result for {$taskTitle}", $result->id);
 
+        $deptId = (int) ($result->department_id ?: ($result->task ? $result->task->department_id : 0));
+        if (!empty($comment) && $deptId > 0) {
+            $year = $result->year ?: ($result->task->year ?? '');
+            $month = $result->month ?: ($result->task->month ?? '');
+            $week = $result->week_number ?: ($result->task->week_number ?? 1);
+            $deptCode = $result->department->department_code ?? ($result->task?->department->department_code ?? "Dept #{$deptId}");
+            $targetUrl = route('weekly.performance', [
+                'department_id' => $deptId,
+                'year' => $year,
+                'month' => $month,
+                'week' => $week,
+            ]);
+            $safeTitle = htmlspecialchars($taskTitle, ENT_QUOTES, 'UTF-8');
+            $safeComment = htmlspecialchars($comment, ENT_QUOTES, 'UTF-8');
+            $safeAuthor = htmlspecialchars($user->full_name ?: $user->username, ENT_QUOTES, 'UTF-8');
+
+            notify_department_head(
+                $deptId,
+                "💬 GM Comment on Weekly Performance ({$deptCode} - W{$week})",
+                "The General Manager left feedback on a weekly performance evaluation for <b>Week {$week} ({$month} {$year})</b>:\n\n"
+                    . "• <b>Task:</b> {$safeTitle}\n"
+                    . "• <b>GM Feedback:</b> {$safeComment}\n"
+                    . "• <b>By:</b> {$safeAuthor}",
+                $targetUrl
+            );
+        }
+
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
@@ -866,6 +916,6 @@ class WeeklyPlanController extends Controller
             ]);
         }
 
-        return back()->with('success', "GM comment for performance result saved successfully.");
+        return back()->with('success', 'GM comment for performance result saved' . (!empty($comment) ? ' and Department Head notified.' : '.'));
     }
 }

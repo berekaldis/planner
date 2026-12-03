@@ -981,7 +981,7 @@ class PerformanceController extends Controller
             default => '⏳ PENDING'
         };
         $dept = Department::find($validated['department_id']);
-        $deptName = $dept ? $dept->name : 'Department';
+        $deptName = htmlspecialchars($dept ? $dept->department_name : 'Department', ENT_QUOTES, 'UTF-8');
 
         $feedbackText = !empty($validated['gm_feedback']) ? "\n\n<b>Executive Feedback:</b>\n" . htmlspecialchars($validated['gm_feedback'], ENT_QUOTES, 'UTF-8') : '';
 
