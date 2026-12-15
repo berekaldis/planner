@@ -622,6 +622,63 @@ if (!function_exists('get_weekly_cycle_deadline')) {
     }
 }
 
+if (!function_exists('get_weekly_plan_deadline')) {
+    /**
+     * Compute the official deadline for submitting Week $planWeek Plan.
+     * - Week 2 Plan is submitted with Week 1 Performance on Week 2 Monday 6:30 LT (12:30 PM).
+     * - Week 3 Plan is submitted with Week 2 Performance on Week 3 Monday 6:30 LT (12:30 PM).
+     * - Week 1 Plan is due 7 days earlier on Week 1 Monday 6:30 LT (12:30 PM).
+     */
+    function get_weekly_plan_deadline(string $year, string $month, int $planWeek, $submittedAt = null): array
+    {
+        if ($planWeek >= 2) {
+            return get_weekly_cycle_deadline($year, $month, $planWeek - 1, $submittedAt);
+        }
+
+        $cycleOne = get_weekly_cycle_deadline($year, $month, 1, $submittedAt);
+        $deadlineCarbon = $cycleOne['deadline_carbon']->copy()->subDays(7);
+
+        if ($submittedAt instanceof \DateTimeInterface) {
+            $evalTime = \Carbon\Carbon::instance($submittedAt)->timezone('Africa/Addis_Ababa');
+        } elseif ($submittedAt) {
+            $evalTime = \Carbon\Carbon::parse($submittedAt, 'Africa/Addis_Ababa')->timezone('Africa/Addis_Ababa');
+        } else {
+            $evalTime = \Carbon\Carbon::now('Africa/Addis_Ababa');
+        }
+
+        $isLate = $evalTime->gt($deadlineCarbon);
+        $deadlineDayName = kaldis_setting('weekly_deadline_day', 'Monday');
+        $deadlineTime = kaldis_setting('weekly_deadline_time', '12:30');
+        $ethTimeStr = format_time_with_ethiopian_lt($deadlineTime);
+
+        [$ey, $em, $ed] = gregorian_to_ethiopian_date(
+            (int)$deadlineCarbon->format('Y'),
+            (int)$deadlineCarbon->format('n'),
+            (int)$deadlineCarbon->format('j')
+        );
+        $months = [
+            1 => 'Meskerem', 2 => 'Tikimt', 3 => 'Hidar', 4 => 'Tahsas',
+            5 => 'Tir', 6 => 'Yakatit', 7 => 'Megabit', 8 => 'Miazia',
+            9 => 'Ginbot', 10 => 'Sene', 11 => 'Hamle', 12 => 'Nehase', 13 => 'Pagume'
+        ];
+        $ethMonthName = $months[$em] ?? $month;
+
+        return [
+            'perf_week' => 0,
+            'plan_week' => 1,
+            'deadline_carbon' => $deadlineCarbon,
+            'deadline_formatted' => $deadlineCarbon->format('Y-m-d H:i:s'),
+            'deadline_display' => "Week 1 {$deadlineDayName} at {$ethTimeStr}",
+            'eth_month' => $ethMonthName,
+            'eth_day' => $ed,
+            'eth_year' => "{$ey} E.C.",
+            'eth_full_str' => "{$ethMonthName} {$ed}, {$ey} E.C. {$deadlineDayName} at {$ethTimeStr}",
+            'is_late' => $isLate,
+            'compliance' => $isLate ? 'LATE' : 'ON_TIME',
+        ];
+    }
+}
+
 if (!function_exists('format_submission_status_badge')) {
     /**
      * Generate uniform HTML badge for submission timing and delay approval status.

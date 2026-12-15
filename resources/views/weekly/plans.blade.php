@@ -115,6 +115,27 @@
                 </button>
             </div>
         </div>
+    @elseif(!empty($cycleDeadline['eth_full_str']))
+        <div class="alert alert-light border shadow-xs d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3 py-2 px-3">
+            <div class="small text-muted">
+                <i class="far fa-clock text-warning me-1"></i>
+                @if($selectedWeek >= 2)
+                    Combined Cutoff: <strong>Week {{ $selectedWeek }} Plan &amp; Week {{ $selectedWeek - 1 }} Performance</strong> due <strong class="text-dark">{{ $cycleDeadline['eth_full_str'] }}</strong>
+                @else
+                    Plan Cutoff: <strong>Week 1 Plan</strong> due <strong class="text-dark">{{ $cycleDeadline['eth_full_str'] }}</strong>
+                @endif
+                @if(!empty($cycleDeadline['is_late']))
+                    <span class="badge bg-warning-subtle text-warning-emphasis ms-2 border border-warning-subtle">Cutoff Passed (Late)</span>
+                @else
+                    <span class="badge bg-success-subtle text-success ms-2 border border-success-subtle">Open (On-Time)</span>
+                @endif
+            </div>
+            @if($selectedWeek >= 2)
+                <div class="small text-muted">
+                    Submitted together with Week {{ $selectedWeek - 1 }} Performance
+                </div>
+            @endif
+        </div>
     @endif
 
     @if(isset($weeklyReport) && $weeklyReport && $weeklyReport->status === 'SUBMITTED' && isset($submission) && $submission && in_array($submission->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'DELAY_APPROVED']))
@@ -651,8 +672,21 @@
                     @endif
 
                     <div class="alert alert-info border-0 py-2 px-3 small mb-3">
-                        <i class="fas fa-info-circle me-1"></i>
-                        Submitting this plan will notify General Management and the Department Head via Telegram with the complete <strong>Weekly Task Schedule</strong> and <strong>Last Week's Performance Report</strong>.
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <div>
+                                <i class="fas fa-info-circle me-1"></i>
+                                @if($selectedWeek >= 2)
+                                    Submitting <strong>Week {{ $selectedWeek }} Plan</strong> together with <strong>Week {{ $selectedWeek - 1 }} Performance</strong> notifies GM and Department Head via Telegram.
+                                @else
+                                    Submitting this plan notifies General Management and the Department Head via Telegram.
+                                @endif
+                            </div>
+                            @if(!empty($cycleDeadline['eth_full_str']))
+                                <span class="badge {{ !empty($cycleDeadline['is_late']) ? 'bg-warning text-dark' : 'bg-success text-white' }}">
+                                    <i class="far fa-clock me-1"></i> Due {{ $cycleDeadline['eth_full_str'] }} ({{ !empty($cycleDeadline['is_late']) ? 'Late' : 'On-Time' }})
+                                </span>
+                            @endif
+                        </div>
                     </div>
 
                     <!-- Dual Summary Cards -->

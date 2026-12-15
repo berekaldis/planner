@@ -322,8 +322,8 @@ class DashboardController extends Controller
         $deadlineCarbon = function_exists('get_weekly_cycle_deadline')
             ? get_weekly_cycle_deadline($selectedYear, $selectedMonth, $selectedWeek)['deadline_carbon']
             : null;
-        $planDeadlineCarbon = function_exists('get_weekly_cycle_deadline')
-            ? get_weekly_cycle_deadline($selectedYear, $selectedMonth, max(1, $selectedWeek - 1))['deadline_carbon']
+        $planDeadlineCarbon = function_exists('get_weekly_plan_deadline')
+            ? get_weekly_plan_deadline($selectedYear, $selectedMonth, $selectedWeek)['deadline_carbon']
             : null;
 
         $departmentPerformances = [];

@@ -118,9 +118,9 @@ class WeeklyPlanController extends Controller
             });
         }
 
-        $cycleDeadline = function_exists('get_weekly_cycle_deadline')
-            ? get_weekly_cycle_deadline($selectedYear, $selectedMonth, max(1, $selectedWeek - 1))
-            : null;
+        $cycleDeadline = function_exists('get_weekly_plan_deadline')
+            ? get_weekly_plan_deadline($selectedYear, $selectedMonth, $selectedWeek)
+            : (function_exists('get_weekly_cycle_deadline') ? get_weekly_cycle_deadline($selectedYear, $selectedMonth, max(1, $selectedWeek - 1)) : null);
 
         return view('weekly.plans', compact(
             'department',
@@ -324,8 +324,8 @@ class WeeklyPlanController extends Controller
 
         // Calculate deadline compliance for weekly plan in strict Addis Ababa timezone
         $submittedNow = \Carbon\Carbon::now('Africa/Addis_Ababa');
-        $deadlineInfo = function_exists('get_weekly_cycle_deadline')
-            ? get_weekly_cycle_deadline($validated['year'], $validated['month'], max(1, (int)$validated['week_number'] - 1), $submittedNow)
+        $deadlineInfo = function_exists('get_weekly_plan_deadline')
+            ? get_weekly_plan_deadline($validated['year'], $validated['month'], (int)$validated['week_number'], $submittedNow)
             : ['compliance' => 'ON_TIME', 'deadline_carbon' => null];
         $compliance = $deadlineInfo['compliance'] ?? 'ON_TIME';
 
