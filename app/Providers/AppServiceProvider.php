@@ -495,6 +495,43 @@ class AppServiceProvider extends ServiceProvider
                 }
                 Cache::forever('auto_heal_bi_fb_dgm_goals_v4', true);
             }
+
+            // Auto-heal monthly_reports table for Monthly Performance Execution & Submission
+            if (!Cache::has('schema_monthly_reports_v1')) {
+                if (!Schema::hasTable('monthly_reports')) {
+                    DB::statement("CREATE TABLE IF NOT EXISTS `monthly_reports` (
+                        `id` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                        `department_id` BIGINT UNSIGNED NOT NULL,
+                        `year` VARCHAR(50) NOT NULL,
+                        `month` VARCHAR(50) NOT NULL,
+                        `status` VARCHAR(50) NOT NULL DEFAULT 'DRAFT',
+                        `total_plans` INT NOT NULL DEFAULT 0,
+                        `done_plans` INT NOT NULL DEFAULT 0,
+                        `partial_plans` INT NOT NULL DEFAULT 0,
+                        `not_done_plans` INT NOT NULL DEFAULT 0,
+                        `completion_percentage` DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+                        `submitted_by` BIGINT UNSIGNED NULL,
+                        `submitted_at` DATETIME NULL,
+                        `submission_status` VARCHAR(50) NULL,
+                        `notes` TEXT NULL,
+                        `challenges` TEXT NULL,
+                        `gm_feedback` TEXT NULL,
+                        `gm_feedback_at` DATETIME NULL,
+                        `gm_reviewed_by` BIGINT UNSIGNED NULL,
+                        `approval_status` VARCHAR(50) NOT NULL DEFAULT 'PENDING',
+                        `delay_reason` TEXT NULL,
+                        `delay_status` VARCHAR(50) NULL,
+                        `delay_approved_by` BIGINT UNSIGNED NULL,
+                        `delay_approved_at` DATETIME NULL,
+                        `delay_gm_notes` TEXT NULL,
+                        `created_at` TIMESTAMP NULL,
+                        `updated_at` TIMESTAMP NULL,
+                        UNIQUE KEY `uk_dept_monthly_report_period` (`department_id`, `year`, `month`),
+                        KEY `idx_mr_period` (`year`, `month`)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                }
+                Cache::forever('schema_monthly_reports_v1', true);
+            }
         } catch (\Throwable $e) {
             // Graceful fallback if database connection or migration is not yet initialized
         }

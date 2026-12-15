@@ -3,6 +3,7 @@
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\MonthlyPerformanceController;
 use App\Http\Controllers\MonthlyPlanController;
 use App\Http\Controllers\PerformanceController;
 use App\Http\Controllers\QuarterlyPerformanceController;
@@ -126,6 +127,14 @@ Route::middleware('auth')->group(function () {
         return redirect()->route('monthly.plans');
     });
     Route::delete('/monthly/plans/{id}', [MonthlyPlanController::class, 'destroy'])->name('monthly.plans.destroy');
+
+    // Monthly Performance Execution (Like Weekly Performance)
+    Route::get('/monthly/performance', [MonthlyPerformanceController::class, 'execution'])->name('monthly.performance');
+    Route::post('/monthly/performance/evaluate', [MonthlyPerformanceController::class, 'saveEvaluation'])->name('monthly.performance.evaluate');
+    Route::match(['PUT', 'POST'], '/monthly/performance/{id}/update', [MonthlyPerformanceController::class, 'updateResult'])->name('monthly.performance.update');
+    Route::post('/monthly/performance/{id}/gm-comment', [MonthlyPerformanceController::class, 'saveItemGmComment'])->name('monthly.performance.gm_comment');
+    Route::post('/monthly/performance/submit', [MonthlyPerformanceController::class, 'submitReport'])->name('monthly.performance.submit');
+    Route::post('/monthly/performance/feedback', [MonthlyPerformanceController::class, 'saveFeedback'])->name('monthly.performance.feedback');
 
     // Weekly Planning
     Route::get('/weekly/plans', [WeeklyPlanController::class, 'index'])->name('weekly.plans');

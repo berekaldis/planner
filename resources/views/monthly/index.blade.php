@@ -23,6 +23,9 @@
         <button type="button" class="btn btn-kaldis btn-sm" data-bs-toggle="modal" data-bs-target="#createMonthlyPlanModal">
             <i class="fas fa-plus-circle me-1"></i> {{ auth()->user()->isGM() ? 'Add GM Plan' : 'Add Task' }}
         </button>
+        <a href="{{ route('monthly.performance', array_filter(['department_id' => $department?->id, 'year' => $selectedYear, 'month' => $selectedMonth])) }}" class="btn btn-outline-primary btn-sm">
+            <i class="fas fa-tasks me-1"></i> Monthly Performance
+        </a>
         <a href="{{ route('weekly.plans', array_filter(['department_id' => $department?->id, 'year' => $selectedYear, 'month' => $selectedMonth])) }}" class="btn btn-outline-secondary btn-sm">
             <i class="fas fa-arrow-right me-1"></i> Go to Weekly Plans
         </a>

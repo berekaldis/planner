@@ -1215,6 +1215,10 @@
                                 <i class="fas fa-clipboard-check"></i>
                                 <span>Weekly Performance</span>
                             </a>
+                            <a href="{{ route('monthly.performance') }}" class="nav-sub-item {{ request()->routeIs('monthly.performance*') ? 'active' : '' }}" title="Monthly Performance">
+                                <i class="fas fa-tasks"></i>
+                                <span>Monthly Performance</span>
+                            </a>
                             <a href="{{ route('performance.weekly') }}" class="nav-sub-item {{ request()->routeIs('performance.weekly*') ? 'active' : '' }}" title="Weekly Scorecard">
                                 <i class="fas fa-table"></i>
                                 <span>Weekly Scorecard</span>
