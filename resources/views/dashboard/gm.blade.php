@@ -309,39 +309,12 @@
                                     $dept = $dp['department'];
                                     $wSub = $weeklySubmissions[$dept->id] ?? null;
                                     $wRep = $weeklyReports[$dept->id] ?? null;
-                                    $wPlan = $weeklyPlans[$dept->id] ?? null;
-                                    
-                                    $isPlanSubmitted = $wPlan && ($wPlan->status === 'SUBMITTED' || !empty($wPlan->submitted_at));
-
-                                    $isDelayApproved = ($wSub && $wSub->isDelayApproved()) 
-                                        || ($wRep && $wRep->isDelayApproved()) 
-                                        || ($wPlan && ($wPlan->isDelayApproved() || $wPlan->submission_status === 'DELAY_APPROVED'))
-                                        || ($wSub && $wSub->status === 'DELAY_APPROVED');
-                                    $isDelayPending = ($wSub && $wSub->isDelayPending()) 
-                                        || ($wRep && $wRep->isDelayPending()) 
-                                        || ($wPlan && $wPlan->delay_status === 'PENDING');
-                                    $delayReason = $wSub->delay_reason ?? ($wRep->delay_reason ?? ($wPlan->delay_reason ?? null));
-                                    $delayGmNotes = $wSub->delay_gm_notes ?? ($wRep->delay_gm_notes ?? ($wPlan->delay_gm_notes ?? null));
-
-                                    $status = 'NOT_SUBMITTED';
-                                    $submissionTime = null;
-                                    if ($isDelayApproved) {
-                                        $status = 'DELAY_APPROVED';
-                                        $submissionTime = $wSub->submitted_at ?? ($wPlan->submitted_at ?? ($wRep->submitted_at ?? null));
-                                    } elseif ($wSub && $wSub->submitted_at) {
-                                        $status = $wSub->status ?: 'ON_TIME';
-                                        $submissionTime = $wSub->submitted_at;
-                                    } elseif ($wRep && $wRep->submitted_at) {
-                                        $status = $wRep->submission_status ?: 'ON_TIME';
-                                        $submissionTime = $wRep->submitted_at;
-                                    } elseif ($isPlanSubmitted) {
-                                        $status = $wPlan->submission_status ?: 'ON_TIME';
-                                        $submissionTime = $wPlan->submitted_at ?? $wPlan->updated_at;
-                                    } elseif ($dp['total'] > 0) {
-                                        $status = 'DRAFT';
-                                    }
-
-                                    $approval = $wRep->approval_status ?? ($wSub->approval_status ?? 'PENDING');
+                                    $isDelayPending = $dp['is_delay_pending'] ?? false;
+                                    $delayReason = $dp['delay_reason'] ?? null;
+                                    $delayGmNotes = $dp['delay_gm_notes'] ?? null;
+                                    $status = $dp['perf_status'] ?? 'MISSING';
+                                    $submissionTime = $dp['submitted_at'] ?? null;
+                                    $approval = $dp['approval_status'] ?? 'PENDING';
                                 @endphp
                                 <tr>
                                     <td>
@@ -460,19 +433,30 @@
                                     $planTasks = $wPlan ? $wPlan->tasks : \App\Models\WeeklyTask::where('department_id', $dept->id)->where('year', $selectedYear)->where('month', $selectedMonth)->where('week_number', $selectedWeek)->get();
                                     $wpStratCount = $planTasks->where('plan_type', 'STRATEGY')->count();
                                     $wpOpsCount = $planTasks->where('plan_type', 'OPERATIONAL')->count();
+                                    $wpGmAddedCount = $planTasks->where('plan_type', 'GM_ADDED')->count();
 
                                     $isWPDelayApproved = $wPlan && ($wPlan->isDelayApproved() || $wPlan->submission_status === 'DELAY_APPROVED');
                                     $isWPDelayPending = $wPlan && $wPlan->isDelayPending();
                                     $wpDelayReason = $wPlan->delay_reason ?? null;
                                     $wpDelayGmNotes = $wPlan->delay_gm_notes ?? null;
+                                    $planDeadlineCarbon = $dp['plan_deadline_carbon'] ?? null;
 
                                     $wpStatus = 'NOT_SUBMITTED';
                                     if ($isWPDelayApproved) {
                                         $wpStatus = 'DELAY_APPROVED';
-                                    } elseif ($wPlan && in_array($wPlan->submission_status, ['ON_TIME', 'LATE'])) {
-                                        $wpStatus = $wPlan->submission_status;
-                                    } elseif ($wPlan && $wPlan->status === 'SUBMITTED') {
-                                        $wpStatus = 'ON_TIME';
+                                    } elseif ($wPlan && $planTasks->count() > 0 && (!empty($wPlan->submitted_at) || in_array($wPlan->status, ['SUBMITTED', 'APPROVED', 'LOCKED']))) {
+                                        if ($wPlan->submission_status === 'LATE') {
+                                            $wpStatus = 'LATE';
+                                        } elseif ($wPlan->submission_status === 'ON_TIME') {
+                                            $wpStatus = ($wPlan->submitted_at && $planDeadlineCarbon && $wPlan->submitted_at->copy()->timezone('Africa/Addis_Ababa')->gt($planDeadlineCarbon))
+                                                ? 'LATE'
+                                                : 'ON_TIME';
+                                        } else {
+                                            $planTs = $wPlan->submitted_at ?? $wPlan->updated_at;
+                                            $wpStatus = ($planTs && $planDeadlineCarbon && $planTs->copy()->timezone('Africa/Addis_Ababa')->gt($planDeadlineCarbon))
+                                                ? 'LATE'
+                                                : 'ON_TIME';
+                                        }
                                     } elseif ($planTasks->count() > 0) {
                                         $wpStatus = 'DRAFT';
                                     }

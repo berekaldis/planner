@@ -723,10 +723,12 @@ class AdminController extends Controller
             ->get()
             ->keyBy('department_id');
 
-        // 4. Weekly submissions count (how many weeks submitted for this month)
+        // 4. Weekly submissions count (only genuinely submitted weeks, excluding MISSING/DRAFT placeholders)
         $weeklySubmissionsCount = Submission::where('year', $selectedYear)
             ->where('month', $selectedMonth)
             ->whereIn('department_id', $deptIds)
+            ->whereIn('status', ['ON_TIME', 'LATE', 'DELAY_APPROVED', 'SUBMITTED'])
+            ->whereNotNull('submitted_at')
             ->selectRaw('department_id, COUNT(*) as submitted_weeks')
             ->groupBy('department_id')
             ->get()
@@ -751,7 +753,8 @@ class AdminController extends Controller
             $plansCollection = $monthlyPlansCount->get($dept->id, collect());
             $stratCount = $plansCollection->where('plan_type', 'STRATEGY')->sum('count');
             $opsCount = $plansCollection->where('plan_type', 'OPERATIONAL')->sum('count');
-            $totalMPlans = $stratCount + $opsCount;
+            $gmAddedCount = $plansCollection->where('plan_type', 'GM_ADDED')->sum('count');
+            $totalMPlans = $stratCount + $opsCount + $gmAddedCount;
 
             $wStat = $weeklyTaskStats->get($dept->id);
             $wTotal = $wStat ? (int)$wStat->total_tasks : 0;
@@ -764,11 +767,12 @@ class AdminController extends Controller
 
             $qSub = $quarterlySubmissions->get($dept->id);
 
-            // Determine status_key for quick reporting and filtering
+            // Determine status_key accurately
             $statusKey = 'NOT_STARTED';
-            if ($mSub && ($mSub->submitted_at || $mSub->isDelayApproved())) {
+            $isMonthlySubmitted = $mSub && ($mSub->isDelayApproved() || ($mSub->submitted_at && in_array($mSub->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'APPROVED']) && $totalMPlans > 0));
+            if ($isMonthlySubmitted) {
                 $totalMonthlySubmitted++;
-                if ($mSub->isDelayApproved()) {
+                if ($mSub->isDelayApproved() || $mSub->status === 'LATE') {
                     $statusKey = 'DELAYED';
                     $totalDelayed++;
                 } else {
@@ -872,6 +876,8 @@ class AdminController extends Controller
         $weeklySubmissionsCount = Submission::where('year', $selectedYear)
             ->where('month', $selectedMonth)
             ->whereIn('department_id', $deptIds)
+            ->whereIn('status', ['ON_TIME', 'LATE', 'DELAY_APPROVED', 'SUBMITTED'])
+            ->whereNotNull('submitted_at')
             ->selectRaw('department_id, COUNT(*) as submitted_weeks')
             ->groupBy('department_id')
             ->get()
@@ -945,7 +951,8 @@ class AdminController extends Controller
                 $plans = $monthlyPlansCount->get($dept->id, collect());
                 $strat = $plans->where('plan_type', 'STRATEGY')->sum('count');
                 $ops = $plans->where('plan_type', 'OPERATIONAL')->sum('count');
-                $totalM = $strat + $ops;
+                $gmAdded = $plans->where('plan_type', 'GM_ADDED')->sum('count');
+                $totalM = $strat + $ops + $gmAdded;
 
                 $wStat = $weeklyTaskStats->get($dept->id);
                 $wTotal = $wStat ? (int)$wStat->total_tasks : 0;

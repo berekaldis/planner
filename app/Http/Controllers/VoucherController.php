@@ -169,17 +169,36 @@ class VoucherController extends Controller
             ->where('week_number', $selectedWeek)
             ->first();
 
-        $timingStatus = 'NOT_SUBMITTED';
-        if (($submission && ($submission->isDelayApproved() || $submission->status === 'DELAY_APPROVED'))
-            || ($report && ($report->isDelayApproved() || $report->submission_status === 'DELAY_APPROVED'))
-            || ($weeklyPlan && ($weeklyPlan->isDelayApproved() || $weeklyPlan->submission_status === 'DELAY_APPROVED'))) {
-            $timingStatus = 'DELAY_APPROVED';
-        } elseif ($submission && $submission->submitted_at) {
-            $timingStatus = $submission->status ?: 'ON_TIME';
-        } elseif ($report && $report->submitted_at) {
-            $timingStatus = $report->submission_status ?: 'ON_TIME';
-        } elseif ($weeklyPlan && ($weeklyPlan->status === 'SUBMITTED' || !empty($weeklyPlan->submitted_at))) {
-            $timingStatus = $weeklyPlan->submission_status ?: 'ON_TIME';
+        if ($voucherType === 'plan') {
+            $planDeadlineCarbon = function_exists('get_weekly_cycle_deadline')
+                ? get_weekly_cycle_deadline($selectedYear, $selectedMonth, max(1, $selectedWeek - 1))['deadline_carbon']
+                : null;
+            if ($weeklyPlan && ($weeklyPlan->isDelayApproved() || $weeklyPlan->submission_status === 'DELAY_APPROVED')) {
+                $timingStatus = 'DELAY_APPROVED';
+            } elseif ($weeklyPlan && $totalTasks > 0 && (!empty($weeklyPlan->submitted_at) || in_array($weeklyPlan->status, ['SUBMITTED', 'APPROVED', 'LOCKED']))) {
+                if ($weeklyPlan->submission_status === 'LATE') {
+                    $timingStatus = 'LATE';
+                } elseif ($weeklyPlan->submitted_at && $planDeadlineCarbon && $weeklyPlan->submitted_at->copy()->timezone('Africa/Addis_Ababa')->gt($planDeadlineCarbon)) {
+                    $timingStatus = 'LATE';
+                } else {
+                    $timingStatus = $weeklyPlan->submission_status ?: 'ON_TIME';
+                }
+            } else {
+                $timingStatus = 'NOT_SUBMITTED';
+            }
+        } else {
+            $perfEval = evaluate_weekly_cycle_compliance($deptId, $selectedYear, $selectedMonth, $selectedWeek, [
+                'report' => $report,
+                'submission' => $submission,
+                'upcoming_plan' => null,
+                'live_total' => $totalTasks,
+                'live_done' => $doneTasks,
+                'live_not_done' => $notDoneTasks,
+                'upcoming_plan_tasks' => 0,
+            ]);
+            $timingStatus = in_array($perfEval['perf_status'], ['DELAY_APPROVED', 'ON_TIME', 'LATE'])
+                ? $perfEval['perf_status']
+                : 'NOT_SUBMITTED';
         }
 
         $allDepartments = $user->canAccessAllDepartments()

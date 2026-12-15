@@ -60,9 +60,13 @@ class MonthlyPlanReminderCommand extends Command
             if ($mSub && ($mSub->isDelayApproved() || $mSub->status === 'DELAY_APPROVED')) {
                 $isSubmitted = true;
                 $statusLabel = 'DELAY_APPROVED';
-            } elseif ($mSub && !empty($mSub->submitted_at) && in_array($mSub->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'APPROVED'])) {
+            } elseif ($mSub && !empty($mSub->submitted_at) && in_array($mSub->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'APPROVED']) && $deptPlansCount > 0) {
                 $isSubmitted = true;
-                $statusLabel = $mSub->status;
+                if (in_array($mSub->status, ['ON_TIME', 'LATE'])) {
+                    $statusLabel = $mSub->status;
+                } else {
+                    $statusLabel = get_monthly_plan_deadline_info($month, $year, $mSub->submitted_at)['status'];
+                }
             }
 
             if ($isSubmitted) {

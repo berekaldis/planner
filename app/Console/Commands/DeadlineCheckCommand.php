@@ -50,8 +50,54 @@ class DeadlineCheckCommand extends Command
 
         $this->info("Checking Monday 6:30 LT (12:30 PM) deadline compliance for Week {$week} Performance & Week {$planWeek} Plan ({$month} {$year})...");
 
-        $departments = Department::where('active', 1)->with('head')->get();
+        $departments = Department::where('active', 1)->with('head')->orderBy('department_name')->get();
         $totalDepts = $departments->count();
+        $deptIds = $departments->pluck('id')->toArray();
+
+        $perfAggs = DB::table('weekly_tasks as wt')
+            ->leftJoin('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
+            ->where('wt.year', $year)
+            ->where('wt.month', $month)
+            ->where('wt.week_number', $week)
+            ->whereIn('wt.department_id', $deptIds)
+            ->select(
+                'wt.department_id',
+                DB::raw('COUNT(wt.id) as total'),
+                DB::raw("SUM(CASE WHEN wtr.result = 'DONE' THEN 1 ELSE 0 END) as done"),
+                DB::raw("SUM(CASE WHEN wtr.result = 'NOT_DONE' THEN 1 ELSE 0 END) as not_done")
+            )
+            ->groupBy('wt.department_id')
+            ->get()
+            ->keyBy('department_id');
+
+        $upcomingPlanCounts = WeeklyTask::where('year', $year)
+            ->where('month', $month)
+            ->where('week_number', $planWeek)
+            ->whereIn('department_id', $deptIds)
+            ->selectRaw('department_id, COUNT(*) as total')
+            ->groupBy('department_id')
+            ->pluck('total', 'department_id');
+
+        $submissionsByDept = Submission::where('year', $year)
+            ->where('month', $month)
+            ->where('week_number', $week)
+            ->whereIn('department_id', $deptIds)
+            ->get()
+            ->keyBy('department_id');
+
+        $reportsByDept = WeeklyReport::where('year', $year)
+            ->where('month', $month)
+            ->where('week_number', $week)
+            ->whereIn('department_id', $deptIds)
+            ->get()
+            ->keyBy('department_id');
+
+        $plansByDept = WeeklyPlan::where('year', $year)
+            ->where('month', $month)
+            ->where('week_number', $planWeek)
+            ->whereIn('department_id', $deptIds)
+            ->get()
+            ->keyBy('department_id');
 
         $onTimeDepts = [];
         $lateDepts = [];
@@ -60,64 +106,44 @@ class DeadlineCheckCommand extends Command
         $escalationsSent = 0;
 
         foreach ($departments as $dept) {
-            $submission = Submission::where('department_id', $dept->id)
-                ->where('year', $year)
-                ->where('month', $month)
-                ->where('week_number', $week)
-                ->first();
+            $submission = $submissionsByDept->get($dept->id);
+            $report = $reportsByDept->get($dept->id);
+            $upcomingPlan = $plansByDept->get($dept->id);
+            $agg = $perfAggs->get($dept->id);
 
-            $report = WeeklyReport::where('department_id', $dept->id)
-                ->where('year', $year)
-                ->where('month', $month)
-                ->where('week_number', $week)
-                ->first();
+            $liveTotal = (int)($agg->total ?? 0);
+            $liveDone = (int)($agg->done ?? 0);
+            $liveNotDone = (int)($agg->not_done ?? 0);
+            $upcomingPlanTasks = (int)($upcomingPlanCounts[$dept->id] ?? 0);
 
-            $upcomingPlan = WeeklyPlan::where('department_id', $dept->id)
-                ->where('year', $year)
-                ->where('month', $month)
-                ->where('week_number', $planWeek)
-                ->first();
+            $eval = evaluate_weekly_cycle_compliance($dept->id, $year, $month, $week, [
+                'report' => $report,
+                'submission' => $submission,
+                'upcoming_plan' => $upcomingPlan,
+                'live_total' => $liveTotal,
+                'live_done' => $liveDone,
+                'live_not_done' => $liveNotDone,
+                'upcoming_plan_tasks' => $upcomingPlanTasks,
+                'deadline_carbon' => $deadlineCarbon,
+            ]);
 
-            $upcomingPlanTasks = WeeklyTask::where('department_id', $dept->id)
-                ->where('year', $year)
-                ->where('month', $month)
-                ->where('week_number', $planWeek)
-                ->count();
+            $status = $eval['status'];
+            $submittedAt = $eval['submitted_at'];
+            $doneTasks = $eval['live_done'];
+            $totalTasks = $eval['live_total'];
+            $rate = $eval['live_rate'];
 
-            $status = 'NOT_SUBMITTED';
-            $submittedAt = null;
-
-            $isDelayApproved = ($submission && $submission->isDelayApproved())
-                || ($report && $report->isDelayApproved())
-                || ($upcomingPlan && $upcomingPlan->isDelayApproved());
-
-            if ($isDelayApproved) {
-                $status = 'DELAY_APPROVED';
-                $submittedAt = $submission->submitted_at ?? ($report->submitted_at ?? ($upcomingPlan->submitted_at ?? now()));
-            } elseif ($submission && $submission->submitted_at) {
-                $submittedAt = $submission->submitted_at;
-                if (in_array($submission->status, ['ON_TIME', 'LATE'])) {
-                    $status = $submission->status;
-                } else {
-                    $status = Carbon::parse($submission->submitted_at)->lte($deadlineCarbon) ? 'ON_TIME' : 'LATE';
-                }
-            } elseif ($report && $report->submitted_at) {
-                $submittedAt = $report->submitted_at;
-                if (in_array($report->submission_status, ['ON_TIME', 'LATE'])) {
-                    $status = $report->submission_status;
-                } else {
-                    $status = Carbon::parse($report->submitted_at)->lte($deadlineCarbon) ? 'ON_TIME' : 'LATE';
-                }
-            } elseif ($upcomingPlan && in_array($upcomingPlan->status, ['SUBMITTED', 'LOCKED']) && $upcomingPlanTasks > 0) {
-                $submittedAt = $upcomingPlan->updated_at ?? now();
-                $status = Carbon::parse($submittedAt)->lte($deadlineCarbon) ? 'ON_TIME' : 'LATE';
+            // Sync stale WeeklyReport counters if live tasks exist so DB and closing report never diverge
+            if ($report && $liveTotal > 0 && ((int)$report->total_tasks !== $liveTotal || (int)$report->done_tasks !== $liveDone || (float)$report->completion_percentage !== (float)$rate)) {
+                $report->total_tasks = $liveTotal;
+                $report->done_tasks = $liveDone;
+                $report->not_done_tasks = $liveNotDone;
+                $report->completion_percentage = $rate;
+                $report->save();
             }
 
             if ($status === 'DELAY_APPROVED') {
-                $doneTasks = $report->done_tasks ?? 0;
-                $totalTasks = $report->total_tasks ?? 0;
-                $rate = $report->completion_percentage ?? 0;
-                $delayReason = $submission->delay_reason ?? ($report->delay_reason ?? ($upcomingPlan->delay_reason ?? 'Approved by GM'));
+                $delayReason = $eval['delay_reason'] ?? 'Approved by GM';
                 $delayApprovedDepts[] = [
                     'dept' => $dept,
                     'done' => $doneTasks,
@@ -129,9 +155,6 @@ class DeadlineCheckCommand extends Command
                 ];
                 $this->info("✓ Excused (Delay Approved by GM): {$dept->department_name}");
             } elseif ($status === 'ON_TIME') {
-                $doneTasks = $report->done_tasks ?? 0;
-                $totalTasks = $report->total_tasks ?? 0;
-                $rate = $report->completion_percentage ?? 0;
                 $onTimeDepts[] = [
                     'dept' => $dept,
                     'done' => $doneTasks,
@@ -141,9 +164,6 @@ class DeadlineCheckCommand extends Command
                     'submitted_at' => $submittedAt,
                 ];
             } elseif ($status === 'LATE') {
-                $doneTasks = $report->done_tasks ?? 0;
-                $totalTasks = $report->total_tasks ?? 0;
-                $rate = $report->completion_percentage ?? 0;
                 $lateDepts[] = [
                     'dept' => $dept,
                     'done' => $doneTasks,
@@ -156,11 +176,14 @@ class DeadlineCheckCommand extends Command
                 // MISSING / NOT SUBMITTED
                 $missingDepts[] = [
                     'dept' => $dept,
+                    'done' => $doneTasks,
+                    'total' => $totalTasks,
+                    'rate' => $rate,
                     'plan_tasks' => $upcomingPlanTasks,
                 ];
 
                 if ($target === 'all' || $target === 'heads') {
-                    // Create or update MISSING report record
+                    // Create or update MISSING report record without wiping live task completion stats
                     WeeklyReport::updateOrCreate([
                         'department_id' => $dept->id,
                         'year' => $year,
@@ -169,10 +192,10 @@ class DeadlineCheckCommand extends Command
                     ], [
                         'status' => 'DRAFT',
                         'submission_status' => 'MISSING',
-                        'total_tasks' => 0,
-                        'done_tasks' => 0,
-                        'not_done_tasks' => 0,
-                        'completion_percentage' => 0,
+                        'total_tasks' => $liveTotal,
+                        'done_tasks' => $liveDone,
+                        'not_done_tasks' => $liveNotDone,
+                        'completion_percentage' => $rate,
                         'notes' => 'Weekly performance report not submitted by Monday 6:30 LT (12:30 PM) cutoff.',
                     ]);
 
@@ -348,8 +371,11 @@ class DeadlineCheckCommand extends Command
                         $execMsg .= "🟢 <b>ON-TIME SUBMISSIONS (በሰዓቱ ያስገቡ):</b>\n";
                         foreach ($onTimeDepts as $item) {
                             $safeDept = htmlspecialchars($item['dept']->department_name, ENT_QUOTES, 'UTF-8');
+                            $perfPart = $item['total'] > 0
+                                ? "{$item['rate']}% completion ({$item['done']}/{$item['total']} tasks)"
+                                : "No W{$week} tasks";
                             $planInfo = $item['plan_tasks'] > 0 ? " &bull; W{$planWeek} Plan: {$item['plan_tasks']} tasks" : "";
-                            $execMsg .= "• <b>{$safeDept}</b> — {$item['rate']}% completion ({$item['done']}/{$item['total']} tasks){$planInfo}\n";
+                            $execMsg .= "• <b>{$safeDept}</b> — {$perfPart}{$planInfo}\n";
                         }
                         $execMsg .= "\n";
                     }
@@ -358,8 +384,11 @@ class DeadlineCheckCommand extends Command
                         $execMsg .= "🔵 <b>DELAY APPROVED BY GM (በዋና ስራ አስኪያጅ የተፈቀደ):</b>\n";
                         foreach ($delayApprovedDepts as $item) {
                             $safeDept = htmlspecialchars($item['dept']->department_name, ENT_QUOTES, 'UTF-8');
+                            $perfPart = $item['total'] > 0
+                                ? "{$item['rate']}% completion ({$item['done']}/{$item['total']} tasks)"
+                                : "No W{$week} tasks";
                             $planInfo = $item['plan_tasks'] > 0 ? " &bull; W{$planWeek} Plan: {$item['plan_tasks']} tasks" : "";
-                            $execMsg .= "• <b>{$safeDept}</b> — {$item['rate']}% completion ({$item['done']}/{$item['total']} tasks){$planInfo} &bull; <i>Excused by GM</i>\n";
+                            $execMsg .= "• <b>{$safeDept}</b> — {$perfPart}{$planInfo} &bull; <i>Excused by GM</i>\n";
                         }
                         $execMsg .= "\n";
                     }
@@ -368,8 +397,12 @@ class DeadlineCheckCommand extends Command
                         $execMsg .= "🟡 <b>LATE SUBMISSIONS (ዘግይተው ያስገቡ):</b>\n";
                         foreach ($lateDepts as $item) {
                             $safeDept = htmlspecialchars($item['dept']->department_name, ENT_QUOTES, 'UTF-8');
+                            $perfPart = $item['total'] > 0
+                                ? "{$item['rate']}% completion ({$item['done']}/{$item['total']} tasks)"
+                                : "No W{$week} tasks";
+                            $planInfo = $item['plan_tasks'] > 0 ? " &bull; W{$planWeek} Plan: {$item['plan_tasks']} tasks" : "";
                             $lateTimeStr = $item['submitted_at'] ? " &bull; Submitted " . format_ethiopian_time($item['submitted_at'], true) : "";
-                            $execMsg .= "• <b>{$safeDept}</b> — {$item['rate']}% completion{$lateTimeStr}\n";
+                            $execMsg .= "• <b>{$safeDept}</b> — {$perfPart}{$planInfo}{$lateTimeStr}\n";
                         }
                         $execMsg .= "\n";
                     }
@@ -380,7 +413,8 @@ class DeadlineCheckCommand extends Command
                             $safeDept = htmlspecialchars($item['dept']->department_name, ENT_QUOTES, 'UTF-8');
                             $headName = $item['dept']->head ? $item['dept']->head->full_name : 'No Head Assigned';
                             $safeHead = htmlspecialchars($headName, ENT_QUOTES, 'UTF-8');
-                            $execMsg .= "• <b>{$safeDept}</b> ({$safeHead}) — <i>Missing Week {$week} Perf &amp; Week {$planWeek} Plan</i>\n";
+                            $perfDraft = ($item['total'] ?? 0) > 0 ? " | W{$week}: {$item['rate']}% ({$item['done']}/{$item['total']} not submitted)" : "";
+                            $execMsg .= "• <b>{$safeDept}</b> ({$safeHead}) — <i>Missing W{$week} Perf &amp; W{$planWeek} Plan{$perfDraft}</i>\n";
                         }
                         $execMsg .= "\n";
                     }

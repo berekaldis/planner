@@ -224,6 +224,42 @@ class PerformanceController extends Controller
             $task->id
         );
 
+        // Keep existing WeeklyReport metrics synchronized immediately so closing reports never show stale 0%
+        $existingReport = WeeklyReport::where('department_id', $task->department_id)
+            ->where('year', $task->year)
+            ->where('month', $task->month)
+            ->where('week_number', $task->week_number)
+            ->first();
+
+        if ($existingReport) {
+            $tot = WeeklyTask::where('department_id', $task->department_id)
+                ->where('year', $task->year)
+                ->where('month', $task->month)
+                ->where('week_number', $task->week_number)
+                ->count();
+            $done = DB::table('weekly_tasks as wt')
+                ->join('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
+                ->where('wt.department_id', $task->department_id)
+                ->where('wt.year', $task->year)
+                ->where('wt.month', $task->month)
+                ->where('wt.week_number', $task->week_number)
+                ->where('wtr.result', 'DONE')
+                ->count();
+            $notDone = DB::table('weekly_tasks as wt')
+                ->join('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
+                ->where('wt.department_id', $task->department_id)
+                ->where('wt.year', $task->year)
+                ->where('wt.month', $task->month)
+                ->where('wt.week_number', $task->week_number)
+                ->where('wtr.result', 'NOT_DONE')
+                ->count();
+            $existingReport->total_tasks = $tot;
+            $existingReport->done_tasks = $done;
+            $existingReport->not_done_tasks = $notDone;
+            $existingReport->completion_percentage = $tot > 0 ? round(($done / $tot) * 100, 1) : 0;
+            $existingReport->save();
+        }
+
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
@@ -559,7 +595,7 @@ class PerformanceController extends Controller
             $delayStatus = 'PENDING';
         }
 
-        DB::transaction(function () use ($validated, $totalTasks, $doneTasks, $notDoneTasks, $completionRate, $compliance, $deadline, $delayReason, $delayStatus, $user) {
+        DB::transaction(function () use ($validated, $totalTasks, $doneTasks, $notDoneTasks, $completionRate, $compliance, $deadline, $delayReason, $delayStatus, $user, $now) {
             $reportData = [
                 'status' => 'SUBMITTED',
                 'total_tasks' => $totalTasks,
@@ -567,7 +603,7 @@ class PerformanceController extends Controller
                 'not_done_tasks' => $notDoneTasks,
                 'completion_percentage' => $completionRate,
                 'submitted_by' => $user->id,
-                'submitted_at' => now(),
+                'submitted_at' => $now,
                 'submission_status' => $compliance,
                 'notes' => $validated['notes'] ?? ($validated['report_summary'] ?? ''),
             ];
@@ -589,7 +625,7 @@ class PerformanceController extends Controller
 
             $subData = [
                 'deadline_at' => $deadline,
-                'submitted_at' => now(),
+                'submitted_at' => $now,
                 'status' => $compliance,
                 'submission_channel' => 'WEB',
                 'submitted_by' => $user->id,
@@ -639,8 +675,22 @@ class PerformanceController extends Controller
         $nextWeekOps = $nextWeekTasks->where('plan_type', 'OPERATIONAL')->count();
 
         if ($nextWeekCount > 0) {
+            $existingNextPlan = \App\Models\WeeklyPlan::where('department_id', $deptId)
+                ->where('year', $validated['year'])
+                ->where('month', $validated['month'])
+                ->where('week_number', $nextWeek)
+                ->first();
+
+            $nextPlanTiming = ($existingNextPlan && ($existingNextPlan->delay_status === 'APPROVED' || $existingNextPlan->submission_status === 'DELAY_APPROVED'))
+                ? 'DELAY_APPROVED'
+                : $compliance;
+
             $planPayload = [
                 'status' => 'SUBMITTED',
+                'submitted_at' => $existingNextPlan && $existingNextPlan->submitted_at ? $existingNextPlan->submitted_at : $now,
+                'submission_status' => ($existingNextPlan && in_array($existingNextPlan->submission_status, ['ON_TIME', 'LATE', 'DELAY_APPROVED']))
+                    ? $existingNextPlan->submission_status
+                    : $nextPlanTiming,
                 'created_by' => $user->id,
             ];
 
@@ -828,6 +878,17 @@ class PerformanceController extends Controller
             ->get()
             ->keyBy('department_id');
 
+        $reportsByDept = WeeklyReport::whereIn('department_id', $deptIds)
+            ->where('year', $selectedYear)
+            ->where('month', $selectedMonth)
+            ->where('week_number', $selectedWeek)
+            ->get()
+            ->keyBy('department_id');
+
+        $deadlineCarbon = function_exists('get_weekly_cycle_deadline')
+            ? get_weekly_cycle_deadline($selectedYear, $selectedMonth, $selectedWeek)['deadline_carbon']
+            : null;
+
         $matrix = [];
         foreach ($departments as $dept) {
             $tasks = $tasksByDept->get($dept->id, collect());
@@ -836,6 +897,18 @@ class PerformanceController extends Controller
             $notDone = $tasks->filter(fn($t) => $t->result && $t->result->result === 'NOT_DONE')->count();
             $rate = $total > 0 ? round(($done / $total) * 100, 1) : 0;
             $submission = $submissionsByDept->get($dept->id);
+            $report = $reportsByDept->get($dept->id);
+
+            $eval = evaluate_weekly_cycle_compliance($dept->id, $selectedYear, $selectedMonth, $selectedWeek, [
+                'report' => $report,
+                'submission' => $submission,
+                'upcoming_plan' => null,
+                'live_total' => $total,
+                'live_done' => $done,
+                'live_not_done' => $notDone,
+                'upcoming_plan_tasks' => 0,
+                'deadline_carbon' => $deadlineCarbon,
+            ]);
 
             $matrix[] = [
                 'department' => $dept,
@@ -844,6 +917,10 @@ class PerformanceController extends Controller
                 'not_done' => $notDone,
                 'rate' => $rate,
                 'submission' => $submission,
+                'report' => $report,
+                'perf_status' => $eval['perf_status'],
+                'is_delay_pending' => $eval['is_delay_pending'],
+                'delay_reason' => $eval['delay_reason'],
             ];
         }
 

@@ -259,11 +259,12 @@ class DashboardController extends Controller
             if ($isMDelayApproved) {
                 $mStatus = 'DELAY_APPROVED';
                 $isSubmitted = true;
-            } elseif ($mSub && $mSub->submitted_at) {
-                $mStatus = $mSub->status ?: 'ON_TIME';
-                $isSubmitted = true;
-            } elseif ($mSub && in_array($mSub->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'APPROVED'])) {
-                $mStatus = $mSub->status === 'SUBMITTED' ? 'ON_TIME' : $mSub->status;
+            } elseif ($mSub && $mSub->submitted_at && in_array($mSub->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'APPROVED']) && $deptPlans->count() > 0) {
+                if (in_array($mSub->status, ['ON_TIME', 'LATE'])) {
+                    $mStatus = $mSub->status;
+                } else {
+                    $mStatus = get_monthly_plan_deadline_info($selectedMonth, $selectedYear, $mSub->submitted_at)['status'];
+                }
                 $isSubmitted = true;
             }
 
@@ -318,6 +319,13 @@ class DashboardController extends Controller
             ->get()
             ->keyBy('department_id');
 
+        $deadlineCarbon = function_exists('get_weekly_cycle_deadline')
+            ? get_weekly_cycle_deadline($selectedYear, $selectedMonth, $selectedWeek)['deadline_carbon']
+            : null;
+        $planDeadlineCarbon = function_exists('get_weekly_cycle_deadline')
+            ? get_weekly_cycle_deadline($selectedYear, $selectedMonth, max(1, $selectedWeek - 1))['deadline_carbon']
+            : null;
+
         $departmentPerformances = [];
         $onTimeSubmissions = 0;
         $lateSubmissions = 0;
@@ -332,45 +340,44 @@ class DashboardController extends Controller
             $dNotDone = (int)($agg->not_done ?? 0);
             $rate = $dTotal > 0 ? round(($dDone / $dTotal) * 100, 1) : 0;
 
+            $wSub = $weeklySubmissions->get($dept->id);
+            $wRep = $weeklyReports->get($dept->id);
+
+            $eval = evaluate_weekly_cycle_compliance($dept->id, $selectedYear, $selectedMonth, $selectedWeek, [
+                'report' => $wRep,
+                'submission' => $wSub,
+                'upcoming_plan' => null,
+                'live_total' => $dTotal,
+                'live_done' => $dDone,
+                'live_not_done' => $dNotDone,
+                'upcoming_plan_tasks' => 0,
+                'deadline_carbon' => $deadlineCarbon,
+            ]);
+
+            $perfStatus = $eval['perf_status'];
+
             $departmentPerformances[] = [
                 'department' => $dept,
                 'total' => $dTotal,
                 'done' => $dDone,
                 'not_done' => $dNotDone,
                 'rate' => $rate,
+                'perf_status' => $perfStatus,
+                'submitted_at' => $eval['submitted_at'],
+                'is_delay_pending' => $eval['is_delay_pending'],
+                'delay_reason' => $eval['delay_reason'],
+                'delay_gm_notes' => $eval['delay_gm_notes'],
+                'approval_status' => $eval['approval_status'],
+                'plan_deadline_carbon' => $planDeadlineCarbon,
             ];
 
-            // Evaluate Weekly Submission timing (Plan / Report / Submission record)
-            $wSub = $weeklySubmissions->get($dept->id);
-            $wRep = $weeklyReports->get($dept->id);
-            $wPlan = $weeklyPlans->get($dept->id);
-
-            $isDelayApproved = ($wSub && $wSub->isDelayApproved()) 
-                || ($wRep && $wRep->isDelayApproved()) 
-                || ($wPlan && ($wPlan->isDelayApproved() || $wPlan->submission_status === 'DELAY_APPROVED'))
-                || ($wSub && $wSub->status === 'DELAY_APPROVED');
-
-            if ($isDelayApproved) {
+            if ($perfStatus === 'DELAY_APPROVED') {
                 $delayApprovedSubmissions++;
-            } elseif ($wSub && $wSub->submitted_at) {
-                if ($wSub->status === 'LATE') {
-                    $lateSubmissions++;
-                } else {
-                    $onTimeSubmissions++;
-                }
-            } elseif ($wRep && $wRep->submitted_at) {
-                if ($wRep->submission_status === 'LATE') {
-                    $lateSubmissions++;
-                } else {
-                    $onTimeSubmissions++;
-                }
-            } elseif ($wPlan && ($wPlan->status === 'SUBMITTED' || !empty($wPlan->submitted_at))) {
-                if ($wPlan->submission_status === 'LATE') {
-                    $lateSubmissions++;
-                } else {
-                    $onTimeSubmissions++;
-                }
-            } elseif ($wSub && $wSub->status === 'MISSING') {
+            } elseif ($perfStatus === 'ON_TIME') {
+                $onTimeSubmissions++;
+            } elseif ($perfStatus === 'LATE') {
+                $lateSubmissions++;
+            } elseif (($wSub && $wSub->status === 'MISSING') || ($wRep && $wRep->submission_status === 'MISSING')) {
                 $missingSubmissions++;
             } else {
                 $waitingSubmissions++;

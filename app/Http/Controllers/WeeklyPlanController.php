@@ -322,8 +322,8 @@ class WeeklyPlanController extends Controller
             ->where('week_number', $validated['week_number'])
             ->first();
 
-        // Calculate deadline compliance for weekly plan
-        $submittedNow = now();
+        // Calculate deadline compliance for weekly plan in strict Addis Ababa timezone
+        $submittedNow = \Carbon\Carbon::now('Africa/Addis_Ababa');
         $deadlineInfo = function_exists('get_weekly_cycle_deadline')
             ? get_weekly_cycle_deadline($validated['year'], $validated['month'], max(1, (int)$validated['week_number'] - 1), $submittedNow)
             : ['compliance' => 'ON_TIME', 'deadline_carbon' => null];
@@ -361,35 +361,14 @@ class WeeklyPlanController extends Controller
             'week_number' => $validated['week_number'],
         ], $planPayload);
 
-        // Also record/sync to submissions table so GM executive oversight tracks the submission
-        $subStatus = ($planPayload['submission_status'] === 'DELAY_APPROVED') ? 'DELAY_APPROVED' : $compliance;
-        Submission::updateOrCreate(
-            [
-                'department_id' => $validated['department_id'],
-                'year' => $validated['year'],
-                'month' => $validated['month'],
-                'week_number' => $validated['week_number'],
-            ],
-            [
-                'deadline_at' => $deadlineInfo['deadline_carbon'] ?? null,
-                'submitted_at' => now(),
-                'status' => $subStatus,
-                'submission_channel' => 'WEB',
-                'submitted_by' => $user->id,
-                'remarks' => $validated['notes'] ?? "Submitted plan for Week {$validated['week_number']} ({$tasks->count()} tasks scheduled).",
-                'delay_reason' => $validated['delay_reason'] ?? null,
-                'delay_status' => !empty($validated['delay_reason']) ? ($planPayload['delay_status'] ?? 'PENDING') : null,
-            ]
-        );
-
         AuditLog::log(
             'SUBMIT_WEEKLY_PLAN',
             'weekly_plans',
-            "Submitted {$tasks->count()} weekly scheduled tasks for Week {$validated['week_number']} ({$validated['month']} {$validated['year']})",
+            "Submitted {$tasks->count()} weekly scheduled tasks for Week {$validated['week_number']} ({$validated['month']} {$validated['year']}, {$planPayload['submission_status']})",
             $weeklyPlan->id
         );
 
-        // Fetch Last Week's Performance Report data
+        // Fetch Last Week's Performance Report data (live task metrics)
         $lastWeekPerf = get_last_week_performance_data(
             (int)$validated['department_id'],
             $validated['year'],
@@ -398,8 +377,8 @@ class WeeklyPlanController extends Controller
         );
 
         // AUTOMATIC UNIFIED PERFORMANCE SUBMISSION:
-        // When the weekly plan is submitted to GM, also officially submit the performance evaluation at the same time.
-        if (!empty($lastWeekPerf['prev_week']) && empty($lastWeekPerf['is_first_week_of_year'])) {
+        // Only sync prior week's Performance Report & Submission if prior week actually had tasks (> 0) or delay approval.
+        if (!empty($lastWeekPerf['prev_week']) && empty($lastWeekPerf['is_first_week_of_year']) && ((int)($lastWeekPerf['total_tasks'] ?? 0) > 0 || !empty($lastWeekPerf['is_delay_approved']))) {
             $pWeek = (int)$lastWeekPerf['prev_week'];
             $pYear = $lastWeekPerf['prev_year'] ?? $validated['year'];
             $pMonth = $lastWeekPerf['prev_month'] ?? $validated['month'];
@@ -423,6 +402,14 @@ class WeeklyPlanController extends Controller
                 $pCompliance = 'DELAY_APPROVED';
             }
 
+            // Preserve original report submission timing if already formally submitted earlier
+            $perfSubmittedAt = ($existingPrevReport && $existingPrevReport->status === 'SUBMITTED' && $existingPrevReport->submitted_at)
+                ? $existingPrevReport->submitted_at
+                : $submittedNow;
+            if ($existingPrevReport && $existingPrevReport->status === 'SUBMITTED' && in_array($existingPrevReport->submission_status, ['ON_TIME', 'LATE', 'DELAY_APPROVED'])) {
+                $pCompliance = $existingPrevReport->submission_status;
+            }
+
             WeeklyReport::updateOrCreate(
                 [
                     'department_id' => $validated['department_id'],
@@ -437,7 +424,7 @@ class WeeklyPlanController extends Controller
                     'not_done_tasks' => $pNotDone,
                     'completion_percentage' => $pRate,
                     'submitted_by' => $user->id,
-                    'submitted_at' => now(),
+                    'submitted_at' => $perfSubmittedAt,
                     'submission_status' => $pCompliance,
                     'notes' => "Submitted automatically with Week {$validated['week_number']} task schedule.",
                 ]
@@ -452,7 +439,7 @@ class WeeklyPlanController extends Controller
                 ],
                 [
                     'deadline_at' => $pDeadlineInfo['deadline_carbon'] ?? null,
-                    'submitted_at' => now(),
+                    'submitted_at' => $perfSubmittedAt,
                     'status' => $pCompliance,
                     'submission_channel' => 'WEB',
                     'submitted_by' => $user->id,
@@ -467,16 +454,18 @@ class WeeklyPlanController extends Controller
             );
         }
 
-        // Also check if current week tasks have evaluations
+        // Only auto-create current week WeeklyReport if ALL scheduled tasks in this week are evaluated
         $curEvaluatedCount = DB::table('weekly_tasks as wt')
             ->join('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
             ->where('wt.department_id', $validated['department_id'])
             ->where('wt.year', $validated['year'])
             ->where('wt.month', $validated['month'])
             ->where('wt.week_number', $validated['week_number'])
+            ->whereIn('wtr.result', ['DONE', 'NOT_DONE'])
             ->count();
 
-        if ($curEvaluatedCount > 0) {
+        $curTotal = $tasks->count();
+        if ($curTotal > 0 && $curEvaluatedCount === $curTotal) {
             $curDone = DB::table('weekly_tasks as wt')
                 ->join('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
                 ->where('wt.department_id', $validated['department_id'])
@@ -493,8 +482,12 @@ class WeeklyPlanController extends Controller
                 ->where('wt.week_number', $validated['week_number'])
                 ->where('wtr.result', 'NOT_DONE')
                 ->count();
-            $curTotal = $tasks->count();
-            $curRate = $curTotal > 0 ? round(($curDone / $curTotal) * 100) : 0;
+            $curRate = round(($curDone / $curTotal) * 100, 1);
+
+            $curDeadlineInfo = function_exists('get_weekly_cycle_deadline')
+                ? get_weekly_cycle_deadline($validated['year'], $validated['month'], (int)$validated['week_number'], $submittedNow)
+                : ['compliance' => 'ON_TIME', 'deadline_carbon' => null];
+            $curSubStatus = $curDeadlineInfo['compliance'] ?? 'ON_TIME';
 
             WeeklyReport::updateOrCreate(
                 [
@@ -510,8 +503,8 @@ class WeeklyPlanController extends Controller
                     'not_done_tasks' => $curNotDone,
                     'completion_percentage' => $curRate,
                     'submitted_by' => $user->id,
-                    'submitted_at' => now(),
-                    'submission_status' => $subStatus,
+                    'submitted_at' => $submittedNow,
+                    'submission_status' => $curSubStatus,
                     'notes' => "Submitted automatically with Week {$validated['week_number']} task schedule.",
                 ]
             );
@@ -526,7 +519,8 @@ class WeeklyPlanController extends Controller
             $tasks,
             $lastWeekPerf,
             $validated['notes'] ?? null,
-            $user
+            $user,
+            $planPayload['submission_status']
         );
 
         notify_both_gm_and_head(

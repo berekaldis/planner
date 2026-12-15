@@ -88,10 +88,14 @@
                             @endif
                         </td>
                         <td class="text-center">
-                            @if($m['submission'])
-                                {!! format_submission_status_badge($m['submission']->compliance_status, $m['submission']->delay_status, $m['submission']->delay_reason) !!}
-                            @else
+                            @php
+                                $scStatus = $m['perf_status'] ?? 'WAITING';
+                                $scDelayStatus = !empty($m['is_delay_pending']) ? 'PENDING' : ($scStatus === 'DELAY_APPROVED' ? 'APPROVED' : null);
+                            @endphp
+                            @if($scStatus === 'MISSING')
                                 <span class="badge bg-secondary-subtle text-secondary border">WAITING</span>
+                            @else
+                                {!! format_submission_status_badge($scStatus, $scDelayStatus, $m['delay_reason'] ?? null) !!}
                             @endif
                         </td>
                     </tr>

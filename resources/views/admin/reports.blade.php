@@ -247,7 +247,7 @@
 
                                     <!-- Monthly Plan Status -->
                                     <td>
-                                        @if($mSub && ($mSub->submitted_at || $mSub->isDelayApproved()))
+                                        @if($mSub && ($mSub->isDelayApproved() || ($mSub->submitted_at && in_array($mSub->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'APPROVED']) && $row['monthly_plans_total'] > 0)))
                                             <div class="d-flex align-items-center gap-1 mb-1">
                                                 @if($mSub->isDelayApproved())
                                                     <span class="badge bg-primary-subtle text-primary border border-primary-subtle" title="{{ $mSub->delay_reason }}">
@@ -258,8 +258,9 @@
                                                         <i class="fas fa-hourglass-half me-0.5"></i> Delay Pending
                                                     </span>
                                                 @else
-                                                    <span class="badge {{ $mSub->status === 'ON_TIME' ? 'bg-success-subtle text-success border border-success-subtle' : 'bg-warning-subtle text-warning-emphasis border border-warning-subtle' }}">
-                                                        <i class="fas {{ $mSub->status === 'ON_TIME' ? 'fa-check' : 'fa-clock' }} me-0.5"></i> {{ $mSub->status === 'ON_TIME' ? 'On-Time' : 'Late' }}
+                                                    @php $mTiming = in_array($mSub->status, ['ON_TIME', 'LATE']) ? $mSub->status : get_monthly_plan_deadline_info($selectedMonth, $selectedYear, $mSub->submitted_at)['status']; @endphp
+                                                    <span class="badge {{ $mTiming === 'ON_TIME' ? 'bg-success-subtle text-success border border-success-subtle' : 'bg-warning-subtle text-warning-emphasis border border-warning-subtle' }}">
+                                                        <i class="fas {{ $mTiming === 'ON_TIME' ? 'fa-check' : 'fa-clock' }} me-0.5"></i> {{ $mTiming === 'ON_TIME' ? 'On-Time' : 'Late' }}
                                                     </span>
                                                 @endif
                                                 <span class="badge bg-light text-dark border">{{ $row['monthly_plans_total'] }} Plans</span>
@@ -392,10 +393,11 @@
                                             <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
                                                 <i class="fas fa-hourglass-half me-1"></i> Delay Pending
                                             </span>
-                                        @elseif($mSub && in_array($mSub->status, ['ON_TIME', 'LATE', 'SUBMITTED']))
-                                            <span class="badge {{ $mSub->status === 'ON_TIME' ? 'bg-success-subtle text-success border border-success-subtle' : 'bg-warning-subtle text-warning-emphasis border border-warning-subtle' }}">
-                                                <i class="fas {{ $mSub->status === 'ON_TIME' ? 'fa-check' : 'fa-clock' }} me-1"></i>
-                                                {{ $mSub->status === 'ON_TIME' ? 'Submitted On-Time' : 'Submitted Late' }}
+                                        @elseif($mSub && !empty($mSub->submitted_at) && in_array($mSub->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'APPROVED']) && $row['monthly_plans_total'] > 0)
+                                            @php $mTabTiming = in_array($mSub->status, ['ON_TIME', 'LATE']) ? $mSub->status : get_monthly_plan_deadline_info($selectedMonth, $selectedYear, $mSub->submitted_at)['status']; @endphp
+                                            <span class="badge {{ $mTabTiming === 'ON_TIME' ? 'bg-success-subtle text-success border border-success-subtle' : 'bg-warning-subtle text-warning-emphasis border border-warning-subtle' }}">
+                                                <i class="fas {{ $mTabTiming === 'ON_TIME' ? 'fa-check' : 'fa-clock' }} me-1"></i>
+                                                {{ $mTabTiming === 'ON_TIME' ? 'Submitted On-Time' : 'Submitted Late' }}
                                             </span>
                                         @elseif($row['monthly_plans_total'] > 0)
                                             <span class="badge bg-info-subtle text-info border border-info-subtle">

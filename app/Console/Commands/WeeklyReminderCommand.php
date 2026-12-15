@@ -98,12 +98,26 @@ class WeeklyReminderCommand extends Command
                 ->where('week_number', $week)
                 ->first();
 
-            $isPerfSubmitted = false;
-            if ($sub && ($sub->isDelayApproved() || in_array($sub->status, ['ON_TIME', 'LATE', 'DELAY_APPROVED']))) {
-                $isPerfSubmitted = true;
-            } elseif ($report && ($report->isDelayApproved() || in_array($report->submission_status, ['ON_TIME', 'LATE', 'DELAY_APPROVED']) || in_array($report->status, ['SUBMITTED', 'APPROVED']))) {
-                $isPerfSubmitted = true;
-            }
+            $perfTasksCount = \App\Models\WeeklyTask::where('department_id', $dept->id)
+                ->where('year', $year)
+                ->where('month', $month)
+                ->where('week_number', $week)
+                ->count();
+
+            $reportSubmitted = $report && ($report->isDelayApproved() || (
+                !in_array($report->status, ['DRAFT'])
+                && !in_array($report->submission_status, ['MISSING', 'NOT_SUBMITTED'])
+                && (in_array($report->submission_status, ['ON_TIME', 'LATE', 'DELAY_APPROVED']) || in_array($report->status, ['SUBMITTED', 'APPROVED']))
+                && $perfTasksCount > 0
+            ));
+
+            $subSubmitted = $sub && ($sub->isDelayApproved() || (
+                !empty($sub->submitted_at)
+                && in_array($sub->status, ['ON_TIME', 'LATE', 'DELAY_APPROVED'])
+                && ($perfTasksCount > 0 || $reportSubmitted)
+            ));
+
+            $isPerfSubmitted = $reportSubmitted || $subSubmitted;
 
             // 2. Evaluate Weekly Task Planning Submission Status (Week $planWeek)
             $wPlan = WeeklyPlan::where('department_id', $dept->id)
@@ -119,7 +133,7 @@ class WeeklyReminderCommand extends Command
                 ->count();
 
             $isPlanSubmitted = false;
-            if ($wPlan && ($wPlan->isDelayApproved() || in_array($wPlan->submission_status, ['ON_TIME', 'LATE', 'DELAY_APPROVED']) || in_array($wPlan->status, ['SUBMITTED', 'APPROVED']) || !empty($wPlan->submitted_at))) {
+            if ($wPlan && ($wPlan->isDelayApproved() || ($planTasksCount > 0 && (in_array($wPlan->submission_status, ['ON_TIME', 'LATE', 'DELAY_APPROVED']) || in_array($wPlan->status, ['SUBMITTED', 'APPROVED']) || !empty($wPlan->submitted_at))))) {
                 $isPlanSubmitted = true;
             }
 

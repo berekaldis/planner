@@ -471,7 +471,13 @@ if (!function_exists('get_monthly_plan_deadline_info')) {
         [$gy, $gm, $gd] = ethiopian_to_gregorian_date($deadlineYearNum, $deadlineMonthNum, $deadlineDay);
         $deadlineCarbon = \Carbon\Carbon::create($gy, $gm, $gd, $hour, $min, 0, 'Africa/Addis_Ababa');
         
-        $evalTime = $submittedAt ? \Carbon\Carbon::parse($submittedAt, 'Africa/Addis_Ababa') : \Carbon\Carbon::now('Africa/Addis_Ababa');
+        if ($submittedAt instanceof \DateTimeInterface) {
+            $evalTime = \Carbon\Carbon::instance($submittedAt)->timezone('Africa/Addis_Ababa');
+        } elseif ($submittedAt) {
+            $evalTime = \Carbon\Carbon::parse($submittedAt, 'Africa/Addis_Ababa')->timezone('Africa/Addis_Ababa');
+        } else {
+            $evalTime = \Carbon\Carbon::now('Africa/Addis_Ababa');
+        }
         $isLate = $evalTime->gt($deadlineCarbon);
 
         $ethTimeStr = format_time_with_ethiopian_lt($deadlineTime);
@@ -587,7 +593,13 @@ if (!function_exists('get_weekly_cycle_deadline')) {
             $ethYearFound = $yNum;
         }
 
-        $evalTime = $submittedAt ? \Carbon\Carbon::parse($submittedAt, 'Africa/Addis_Ababa') : \Carbon\Carbon::now('Africa/Addis_Ababa');
+        if ($submittedAt instanceof \DateTimeInterface) {
+            $evalTime = \Carbon\Carbon::instance($submittedAt)->timezone('Africa/Addis_Ababa');
+        } elseif ($submittedAt) {
+            $evalTime = \Carbon\Carbon::parse($submittedAt, 'Africa/Addis_Ababa')->timezone('Africa/Addis_Ababa');
+        } else {
+            $evalTime = \Carbon\Carbon::now('Africa/Addis_Ababa');
+        }
         $isLate = $evalTime->gt($deadlineCarbon);
         $compliance = $isLate ? 'LATE' : 'ON_TIME';
 
@@ -963,14 +975,26 @@ if (!function_exists('get_last_week_performance_data')) {
         $unratedTasks = $tasks->filter(fn($t) => !$t->result || !in_array($t->result->result, ['DONE', 'NOT_DONE']))->count();
         $calcRate = $totalTasks > 0 ? round(($doneTasks / $totalTasks) * 100, 1) : 0;
 
-        $hasData = ($report !== null) || ($totalTasks > 0) || ($submission !== null);
+        $hasData = ($totalTasks > 0)
+            || ($report !== null && !in_array($report->submission_status, ['MISSING', 'NOT_SUBMITTED']) && $report->status !== 'DRAFT')
+            || ($submission !== null && !in_array($submission->status, ['MISSING', 'NOT_SUBMITTED', 'DRAFT', 'WAITING']));
 
-        $completionRate = $report ? (float)$report->completion_percentage : $calcRate;
-        $doneCount = $report ? (int)$report->done_tasks : $doneTasks;
-        $notDoneCount = $report ? (int)$report->not_done_tasks : $notDoneTasks;
-        $totalCount = $report ? (int)$report->total_tasks : $totalTasks;
+        // Always prefer live task calculations when tasks exist so pre-created MISSING placeholders (0/0/0%) never override actual results
+        if ($totalTasks > 0) {
+            $completionRate = $calcRate;
+            $doneCount = $doneTasks;
+            $notDoneCount = $notDoneTasks;
+            $totalCount = $totalTasks;
+        } else {
+            $completionRate = $report ? (float)$report->completion_percentage : 0;
+            $doneCount = $report ? (int)$report->done_tasks : 0;
+            $notDoneCount = $report ? (int)$report->not_done_tasks : 0;
+            $totalCount = $report ? (int)$report->total_tasks : 0;
+        }
 
-        $timingStatus = $submission->status ?? ($report->submission_status ?? ($hasData ? 'SUBMITTED' : 'NOT_RECORDED'));
+        $timingStatus = ($report && in_array($report->submission_status, ['ON_TIME', 'LATE', 'DELAY_APPROVED']))
+            ? $report->submission_status
+            : (($submission && !empty($submission->status)) ? $submission->status : ($report->submission_status ?? ($hasData ? 'SUBMITTED' : 'NOT_RECORDED')));
         $remarks = $submission->remarks ?? ($report->notes ?? '');
 
         // Check if delay was approved by GM
@@ -978,7 +1002,7 @@ if (!function_exists('get_last_week_performance_data')) {
             || ($report && ($report->submission_status === 'DELAY_APPROVED' || $report->delay_status === 'APPROVED'));
 
         // Check if officially submitted or approved
-        $isSubmitted = ($submission && in_array($submission->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'DELAY_APPROVED']))
+        $isSubmitted = ($submission && in_array($submission->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'DELAY_APPROVED']) && !empty($submission->submitted_at))
             || ($report && in_array($report->status, ['SUBMITTED', 'APPROVED']));
 
         // Evaluation is completed if all scheduled tasks have been evaluated (DONE or NOT_DONE)
@@ -1015,6 +1039,199 @@ if (!function_exists('get_last_week_performance_data')) {
     }
 }
 
+if (!function_exists('evaluate_weekly_cycle_compliance')) {
+    /**
+     * Single source of truth for evaluating a department's weekly cycle compliance
+     * (Week W Performance + Week W+1 Plan), preventing 0% overrides, stale Plan/Submission
+     * collisions, or empty departments counting as 100% compliant.
+     */
+    function evaluate_weekly_cycle_compliance(int $deptId, string $year, string $month, int $perfWeek, ?array $preloaded = null): array
+    {
+        $planWeek = min(5, $perfWeek + 1);
+
+        $report = ($preloaded && array_key_exists('report', $preloaded))
+            ? $preloaded['report']
+            : \App\Models\WeeklyReport::where('department_id', $deptId)
+                ->where('year', $year)
+                ->where('month', $month)
+                ->where('week_number', $perfWeek)
+                ->first();
+
+        $submission = ($preloaded && array_key_exists('submission', $preloaded))
+            ? $preloaded['submission']
+            : \App\Models\Submission::where('department_id', $deptId)
+                ->where('year', $year)
+                ->where('month', $month)
+                ->where('week_number', $perfWeek)
+                ->first();
+
+        $upcomingPlan = ($preloaded && array_key_exists('upcoming_plan', $preloaded))
+            ? $preloaded['upcoming_plan']
+            : \App\Models\WeeklyPlan::where('department_id', $deptId)
+                ->where('year', $year)
+                ->where('month', $month)
+                ->where('week_number', $planWeek)
+                ->first();
+
+        if ($preloaded && isset($preloaded['live_total'])) {
+            $liveTotal = (int)$preloaded['live_total'];
+            $liveDone = (int)($preloaded['live_done'] ?? 0);
+            $liveNotDone = (int)($preloaded['live_not_done'] ?? 0);
+            $liveUnrated = (int)($preloaded['live_unrated'] ?? max(0, $liveTotal - $liveDone - $liveNotDone));
+        } else {
+            $tasks = \App\Models\WeeklyTask::with('result')
+                ->where('department_id', $deptId)
+                ->where('year', $year)
+                ->where('month', $month)
+                ->where('week_number', $perfWeek)
+                ->get();
+            $liveTotal = $tasks->count();
+            $liveDone = $tasks->filter(fn($t) => $t->result && $t->result->result === 'DONE')->count();
+            $liveNotDone = $tasks->filter(fn($t) => $t->result && $t->result->result === 'NOT_DONE')->count();
+            $liveUnrated = max(0, $liveTotal - $liveDone - $liveNotDone);
+        }
+
+        $liveRate = $liveTotal > 0 ? round(($liveDone / $liveTotal) * 100, 1) : 0;
+
+        $upcomingPlanTasks = ($preloaded && isset($preloaded['upcoming_plan_tasks']))
+            ? (int)$preloaded['upcoming_plan_tasks']
+            : \App\Models\WeeklyTask::where('department_id', $deptId)
+                ->where('year', $year)
+                ->where('month', $month)
+                ->where('week_number', $planWeek)
+                ->count();
+
+        $deadlineCarbon = ($preloaded && !empty($preloaded['deadline_carbon']))
+            ? $preloaded['deadline_carbon']
+            : get_weekly_cycle_deadline($year, $month, $perfWeek)['deadline_carbon'];
+
+        $normalizeTs = function ($ts) {
+            if (!$ts) return null;
+            return $ts instanceof \DateTimeInterface
+                ? \Carbon\Carbon::instance($ts)->timezone('Africa/Addis_Ababa')
+                : \Carbon\Carbon::parse($ts, 'Africa/Addis_Ababa')->timezone('Africa/Addis_Ababa');
+        };
+
+        $isPerfDelayApproved = ($submission && $submission->isDelayApproved())
+            || ($report && $report->isDelayApproved());
+        $isPlanDelayApproved = ($upcomingPlan && ($upcomingPlan->isDelayApproved() || $upcomingPlan->submission_status === 'DELAY_APPROVED'));
+        $isDelayApproved = $isPerfDelayApproved || $isPlanDelayApproved;
+
+        $isDelayPending = ($submission && $submission->isDelayPending())
+            || ($report && $report->isDelayPending())
+            || ($upcomingPlan && $upcomingPlan->isDelayPending());
+
+        $delayReason = $submission->delay_reason ?? ($report->delay_reason ?? ($upcomingPlan->delay_reason ?? null));
+        $delayGmNotes = $submission->delay_gm_notes ?? ($report->delay_gm_notes ?? ($upcomingPlan->delay_gm_notes ?? null));
+
+        // Verify genuinely submitted Performance Report (reject pre-created MISSING/DRAFT placeholders and empty 0-task orphans)
+        $reportSubmitted = $report
+            && !in_array($report->status, ['DRAFT'])
+            && !in_array($report->submission_status, ['MISSING', 'NOT_SUBMITTED'])
+            && (!empty($report->submitted_at) || in_array($report->submission_status, ['ON_TIME', 'LATE', 'DELAY_APPROVED']))
+            && ($liveTotal > 0 || $isPerfDelayApproved);
+
+        $subSubmitted = $submission
+            && !empty($submission->submitted_at)
+            && !in_array($submission->status, ['MISSING', 'NOT_SUBMITTED', 'DRAFT', 'WAITING'])
+            && ($liveTotal > 0 || $isPerfDelayApproved || ($report && !in_array($report->status, ['DRAFT']) && $report->submission_status !== 'MISSING'));
+
+        $perfSubmitted = $isPerfDelayApproved || $reportSubmitted || $subSubmitted;
+
+        // Verify genuinely submitted Upcoming Plan (must have scheduled tasks > 0 or GM delay approval)
+        $planSubmitted = $upcomingPlan && ($isPlanDelayApproved || (
+            $upcomingPlanTasks > 0
+            && (!empty($upcomingPlan->submitted_at) || in_array($upcomingPlan->status, ['SUBMITTED', 'APPROVED', 'LOCKED']))
+        ));
+
+        $perfSubmittedAt = null;
+        if ($perfSubmitted) {
+            $perfSubmittedAt = $normalizeTs($report?->submitted_at ?? $submission?->submitted_at);
+        }
+        $planSubmittedAt = null;
+        if ($planSubmitted) {
+            $planSubmittedAt = $normalizeTs($upcomingPlan?->submitted_at ?? $upcomingPlan?->updated_at);
+        }
+
+        // Strict late detection across timestamps and recorded statuses (LATE always overrides stale ON_TIME)
+        $isPerfLate = false;
+        if ($perfSubmitted && !$isPerfDelayApproved) {
+            if (($report && $report->submission_status === 'LATE') || ($submission && $submission->status === 'LATE')) {
+                $isPerfLate = true;
+            } elseif ($perfSubmittedAt && $deadlineCarbon && $perfSubmittedAt->gt($deadlineCarbon)) {
+                $isPerfLate = true;
+            }
+        }
+
+        $isPlanLate = false;
+        if ($planSubmitted && !$isPlanDelayApproved) {
+            if ($upcomingPlan && $upcomingPlan->submission_status === 'LATE') {
+                $isPlanLate = true;
+            } elseif ($planSubmittedAt && $deadlineCarbon && $planSubmittedAt->gt($deadlineCarbon)) {
+                $isPlanLate = true;
+            }
+        }
+
+        // Single-week Performance Status (used on GM Dashboard Tab 2 & Scorecard)
+        if ($isPerfDelayApproved) {
+            $perfStatus = 'DELAY_APPROVED';
+        } elseif ($perfSubmitted) {
+            $perfStatus = $isPerfLate ? 'LATE' : 'ON_TIME';
+        } elseif ($liveTotal > 0) {
+            $perfStatus = 'DRAFT';
+        } else {
+            $perfStatus = 'MISSING';
+        }
+
+        // Overall Closing Report Cycle Status (Performance Week W + Plan Week W+1)
+        if ($isDelayApproved) {
+            $cycleStatus = 'DELAY_APPROVED';
+        } elseif ($perfSubmitted || $planSubmitted) {
+            $cycleStatus = ($isPerfLate || $isPlanLate) ? 'LATE' : 'ON_TIME';
+        } elseif ($liveTotal > 0 || $upcomingPlanTasks > 0) {
+            $cycleStatus = 'DRAFT';
+        } else {
+            $cycleStatus = 'MISSING';
+        }
+
+        // Choose most accurate submission timestamp (preferring the late one if late)
+        $displaySubmittedAt = $perfSubmittedAt ?? $planSubmittedAt;
+        if ($isPlanLate && $planSubmittedAt && (!$isPerfLate || !$perfSubmittedAt || $planSubmittedAt->gt($perfSubmittedAt))) {
+            $displaySubmittedAt = $planSubmittedAt;
+        } elseif ($perfSubmittedAt && $planSubmittedAt && $planSubmittedAt->gt($perfSubmittedAt)) {
+            $displaySubmittedAt = $planSubmittedAt;
+        }
+
+        return [
+            'perf_week' => $perfWeek,
+            'plan_week' => $planWeek,
+            'live_total' => $liveTotal,
+            'live_done' => $liveDone,
+            'live_not_done' => $liveNotDone,
+            'live_unrated' => $liveUnrated,
+            'live_rate' => $liveRate,
+            'upcoming_plan_tasks' => $upcomingPlanTasks,
+            'perf_submitted' => $perfSubmitted,
+            'plan_submitted' => $planSubmitted,
+            'is_delay_approved' => $isDelayApproved,
+            'is_delay_pending' => $isDelayPending,
+            'is_perf_late' => $isPerfLate,
+            'is_plan_late' => $isPlanLate,
+            'perf_status' => $perfStatus,
+            'status' => $cycleStatus,
+            'submitted_at' => $displaySubmittedAt,
+            'perf_submitted_at' => $perfSubmittedAt,
+            'plan_submitted_at' => $planSubmittedAt,
+            'delay_reason' => $delayReason,
+            'delay_gm_notes' => $delayGmNotes,
+            'approval_status' => $report->approval_status ?? ($submission->approval_status ?? 'PENDING'),
+            'report' => $report,
+            'submission' => $submission,
+            'upcoming_plan' => $upcomingPlan,
+        ];
+    }
+}
+
 if (!function_exists('build_weekly_task_scheduled_notification')) {
     /**
      * Build the consolidated notification for Weekly Task Scheduled with Last Week Performance Report.
@@ -1027,7 +1244,8 @@ if (!function_exists('build_weekly_task_scheduled_notification')) {
         $tasks,
         array $lastWeekPerf,
         ?string $remarks = null,
-        $user = null
+        $user = null,
+        string $planCompliance = 'ON_TIME'
     ): array {
         $deptCode = htmlspecialchars($dept->department_code ?? "Dept #{$dept->id}", ENT_QUOTES, 'UTF-8');
         $deptName = htmlspecialchars($dept->department_name ?? 'Department', ENT_QUOTES, 'UTF-8');
@@ -1036,15 +1254,27 @@ if (!function_exists('build_weekly_task_scheduled_notification')) {
         $totalTasks = $tasks->count();
         $stratCount = $tasks->where('plan_type', 'STRATEGY')->count();
         $opsCount = $tasks->where('plan_type', 'OPERATIONAL')->count();
+        $gmAddedCount = $tasks->where('plan_type', 'GM_ADDED')->count();
+
+        $planTimingBadge = match ($planCompliance) {
+            'DELAY_APPROVED' => '🔵 DELAY APPROVED (EXCUSED ON-TIME)',
+            'LATE' => '🟡 LATE',
+            default => '🟢 ON-TIME',
+        };
 
         // 1. Notification Title
         $notifTitle = "📝 Weekly Task Scheduled: {$deptCode}";
 
         // 2. Scheduled Weekly Tasks Section
+        $breakdownParts = ["{$stratCount} Strategic", "{$opsCount} Operational"];
+        if ($gmAddedCount > 0) {
+            $breakdownParts[] = "{$gmAddedCount} GM Added";
+        }
         $msg = "<b>{$deptName}</b> has officially submitted their <b>Weekly Task Schedule</b> for <b>Week {$weekNumber} ({$month} {$year})</b>.\n"
-             . "👤 <i>Submitted by:</i> {$submitterName}\n\n"
+             . "👤 <i>Submitted by:</i> {$submitterName}\n"
+             . "⏱️ <b>Plan Timing:</b> <b>{$planTimingBadge}</b>\n\n"
              . "📋 <b>WEEK {$weekNumber} SCHEDULED TASKS ({$totalTasks} Total)</b>\n"
-             . "• <b>Breakdown:</b> {$stratCount} Strategic | {$opsCount} Operational\n\n";
+             . "• <b>Breakdown:</b> " . implode(' | ', $breakdownParts) . "\n\n";
 
         $displayTasks = $tasks->take(10);
         $taskNum = 1;
