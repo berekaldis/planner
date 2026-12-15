@@ -1494,6 +1494,256 @@ if (!function_exists('get_current_planning_quarter')) {
     }
 }
 
+if (!function_exists('is_monthly_plan_submitted')) {
+    function is_monthly_plan_submitted(?\App\Models\MonthlySubmission $sub): bool
+    {
+        if (!$sub) {
+            return false;
+        }
+        return $sub->isDelayApproved()
+            || $sub->status === 'DELAY_APPROVED'
+            || !empty($sub->submitted_at)
+            || in_array($sub->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'APPROVED']);
+    }
+}
+
+if (!function_exists('is_monthly_report_submitted')) {
+    function is_monthly_report_submitted(?\App\Models\MonthlyReport $report): bool
+    {
+        if (!$report) {
+            return false;
+        }
+        return $report->status === 'SUBMITTED'
+            || $report->isDelayApproved()
+            || !empty($report->submitted_at);
+    }
+}
+
+if (!function_exists('is_weekly_plan_submitted')) {
+    function is_weekly_plan_submitted(?\App\Models\WeeklyPlan $weeklyPlan, ?\App\Models\Submission $submission = null): bool
+    {
+        if ($weeklyPlan) {
+            if (
+                in_array($weeklyPlan->status, ['SUBMITTED', 'APPROVED', 'LOCKED'])
+                || $weeklyPlan->isDelayApproved()
+                || in_array($weeklyPlan->submission_status, ['ON_TIME', 'LATE', 'DELAY_APPROVED', 'SUBMITTED'])
+                || !empty($weeklyPlan->submitted_at)
+            ) {
+                return true;
+            }
+        }
+        if ($submission) {
+            if (
+                $submission->isDelayApproved()
+                || (!empty($submission->submitted_at) && !in_array($submission->status, ['MISSING', 'NOT_SUBMITTED', 'DRAFT', 'WAITING']))
+            ) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+if (!function_exists('is_weekly_performance_submitted')) {
+    function is_weekly_performance_submitted(?\App\Models\WeeklyReport $report, ?\App\Models\Submission $submission = null): bool
+    {
+        if ($report) {
+            if ($report->isDelayApproved() || $report->submission_status === 'DELAY_APPROVED') {
+                return true;
+            }
+            if (
+                !in_array($report->status, ['DRAFT'])
+                && !in_array($report->submission_status, ['MISSING', 'NOT_SUBMITTED'])
+                && (
+                    $report->status === 'SUBMITTED'
+                    || !empty($report->submitted_at)
+                    || in_array($report->submission_status, ['ON_TIME', 'LATE', 'DELAY_APPROVED'])
+                )
+            ) {
+                return true;
+            }
+        }
+        if ($submission) {
+            if (
+                $submission->isDelayApproved()
+                || (!empty($submission->submitted_at) && !in_array($submission->status, ['MISSING', 'NOT_SUBMITTED', 'DRAFT', 'WAITING']))
+            ) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+if (!function_exists('kaldis_permission_matrix')) {
+    /**
+     * Master Role Permissions Matrix (single source of truth for defaults & dynamic overrides).
+     */
+    function kaldis_permission_matrix(bool $applyCustomOverrides = true): array
+    {
+        $permissionMatrix = [
+            'Strategy & Executive Governance' => [
+                'View Corporate Annual Goals' => [
+                    'desc' => 'View high-level corporate strategic objectives and department assignments',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => true, 'it_admin' => true,
+                ],
+                'Create & Edit Annual Goals' => [
+                    'desc' => 'Define and edit annual strategic goals, targets and departmental weightings',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => false, 'it_admin' => false,
+                ],
+                'Delete Annual Goals' => [
+                    'desc' => 'Delete annual strategic goals and clean up activation links',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => false, 'it_admin' => false,
+                ],
+                'Monthly Strategic Activation' => [
+                    'desc' => 'Activate and prioritize specific annual goals for current Ethiopian month',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => false, 'it_admin' => false,
+                ],
+                'Access GM Executive Dashboard' => [
+                    'desc' => 'Executive KPI tracking, cross-department submission heatmaps & scorecards',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => false, 'it_admin' => false,
+                ],
+                'Send Executive Telegram Reminders' => [
+                    'desc' => 'Dispatch direct executive alerts and nudges to missing department heads',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => false, 'it_admin' => true,
+                ],
+                'GM Item-by-Item Plan & Performance Comments' => [
+                    'desc' => 'Allow General Manager to add granular comments on individual plans, tasks, and performance results',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => false, 'it_admin' => false,
+                ],
+            ],
+            'Department Operations & Planning' => [
+                'Formulate Monthly Plans' => [
+                    'desc' => 'Create and draft departmental operational initiatives linked to active goals',
+                    'super_admin' => true, 'gm_management' => false, 'dept_head' => true, 'it_admin' => false,
+                ],
+                'Submit Monthly Package (Day 26)' => [
+                    'desc' => 'Transmit final monthly plan package before Day 26 (17:00) cutoff in Ethiopian Calendar',
+                    'super_admin' => true, 'gm_management' => false, 'dept_head' => true, 'it_admin' => false,
+                ],
+                'Schedule Weekly Tasks' => [
+                    'desc' => 'Breakdown monthly initiatives into actionable weekly deliverables for staff',
+                    'super_admin' => true, 'gm_management' => false, 'dept_head' => true, 'it_admin' => false,
+                ],
+                'Evaluate Weekly Execution' => [
+                    'desc' => 'Grade task results (DONE / NOT DONE) and record execution details',
+                    'super_admin' => true, 'gm_management' => false, 'dept_head' => true, 'it_admin' => false,
+                ],
+            ],
+            'Reporting, Compliance & Official Vouchers' => [
+                'Submit Weekly Performance Report' => [
+                    'desc' => 'Transmit weekly execution scorecard before Monday 6:30 LT (12:30 PM) deadline',
+                    'super_admin' => true, 'gm_management' => false, 'dept_head' => true, 'it_admin' => false,
+                ],
+                'Generate Official Monthly Voucher' => [
+                    'desc' => 'Access and print cryptographically-verified official monthly plan voucher with security token',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => true, 'it_admin' => true,
+                ],
+                'Generate Official Weekly Voucher' => [
+                    'desc' => 'Access and print signed official weekly execution confirmation voucher',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => true, 'it_admin' => true,
+                ],
+                'Organization Scorecard Analytics' => [
+                    'desc' => 'View department compliance, timely submission rates and historical trends',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => false, 'it_admin' => false,
+                ],
+                'Not Done Tasks Analysis' => [
+                    'desc' => 'Review incomplete tasks, explanations, and recovery action plans',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => true, 'it_admin' => false,
+                ],
+                'Deadline Escalation Tracking' => [
+                    'desc' => 'Review multi-tier escalation triggers for consecutive missed submissions',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => false, 'it_admin' => false,
+                ],
+            ],
+            'System Administration & Security' => [
+                'Master Administration Access' => [
+                    'desc' => 'Access core administrative panels, configuration and database parameters',
+                    'super_admin' => true, 'gm_management' => false, 'dept_head' => false, 'it_admin' => true,
+                ],
+                'Manage User Accounts & Roles' => [
+                    'desc' => 'Create, edit, reset passwords, and assign system roles and departments',
+                    'super_admin' => true, 'gm_management' => false, 'dept_head' => false, 'it_admin' => false,
+                ],
+                'Manage Departments' => [
+                    'desc' => 'Create, edit, and configure corporate operational departments',
+                    'super_admin' => true, 'gm_management' => false, 'dept_head' => false, 'it_admin' => false,
+                ],
+                'Configure Deadlines & Parameters' => [
+                    'desc' => 'Update Ethiopian calendar cycles, Day 26 cutoff, and Monday reporting rules',
+                    'super_admin' => true, 'gm_management' => false, 'dept_head' => false, 'it_admin' => true,
+                ],
+                'Telegram Bot & Webhook Setup' => [
+                    'desc' => 'Configure Bot Father token, webhook URL, diagnostic tester, and polling',
+                    'super_admin' => true, 'gm_management' => false, 'dept_head' => false, 'it_admin' => true,
+                ],
+                'Immutable Audit Trail' => [
+                    'desc' => 'Inspect comprehensive security audit logs and system trail',
+                    'super_admin' => true, 'gm_management' => false, 'dept_head' => false, 'it_admin' => true,
+                ],
+            ],
+            'Data Scoping & Boundary Rules' => [
+                'Enterprise-Wide Data Scope' => [
+                    'desc' => 'Unrestricted access to data across all company operational units',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => false, 'it_admin' => true,
+                ],
+                'Department-Scoped Isolation' => [
+                    'desc' => 'Access is strictly limited to user assigned department only',
+                    'super_admin' => false, 'gm_management' => false, 'dept_head' => true, 'it_admin' => false,
+                ],
+            ],
+        ];
+
+        if ($applyCustomOverrides) {
+            $customPermsRaw = kaldis_setting('custom_role_permissions', '');
+            $customPerms = !empty($customPermsRaw) ? json_decode($customPermsRaw, true) : null;
+            if (is_array($customPerms)) {
+                foreach ($permissionMatrix as $cat => &$perms) {
+                    foreach ($perms as $pName => &$pData) {
+                        $pKey = \Illuminate\Support\Str::slug($pName, '_');
+                        foreach (['super_admin', 'gm_management', 'dept_head', 'it_admin'] as $rName) {
+                            if (isset($customPerms[$rName]) && array_key_exists($pKey, $customPerms[$rName])) {
+                                $pData[$rName] = !empty($customPerms[$rName][$pKey]);
+                            }
+                        }
+                    }
+                }
+                unset($perms, $pData);
+            }
+        }
+
+        return $permissionMatrix;
+    }
+}
+
+if (!function_exists('user_has_permission')) {
+    /**
+     * Evaluate whether a user (default Auth::user()) has the given permission slug
+     * based on the Role Permissions Matrix + custom_role_permissions overrides.
+     */
+    function user_has_permission(string $permissionSlug, ?\App\Models\User $user = null): bool
+    {
+        $user = $user ?: \Illuminate\Support\Facades\Auth::user();
+        if (!$user) {
+            return false;
+        }
+
+        $roleKey = $user->getPermissionRoleKey();
+        $matrix = kaldis_permission_matrix(true);
+
+        foreach ($matrix as $perms) {
+            foreach ($perms as $pName => $pData) {
+                $pKey = \Illuminate\Support\Str::slug($pName, '_');
+                if ($pKey === $permissionSlug) {
+                    return !empty($pData[$roleKey]);
+                }
+            }
+        }
+
+        return false;
+    }
+}
+
 
 
 

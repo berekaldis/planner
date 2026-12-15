@@ -33,10 +33,22 @@ class MonthlyPlanController extends Controller
         $department = $deptId ? Department::findOrFail($deptId) : null;
 
         if ($department) {
+            $submission = \App\Models\MonthlySubmission::where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->first();
+
+            $isSubmitted = is_monthly_plan_submitted($submission);
+            $isDraftHiddenForGm = $user->isGM() && !$isSubmitted;
+
             $query = MonthlyPlan::with(['annualGoal', 'weeklyTasks'])
                 ->where('department_id', $deptId)
                 ->where('year', $selectedYear)
                 ->where('month', $selectedMonth);
+
+            if ($isDraftHiddenForGm) {
+                $query->where('plan_type', 'GM_ADDED');
+            }
 
             if ($planTypeFilter) {
                 $query->where('plan_type', $planTypeFilter);
@@ -66,15 +78,11 @@ class MonthlyPlanController extends Controller
                 ->orderBy('goal_code')
                 ->get();
 
-            $submission = \App\Models\MonthlySubmission::where('department_id', $deptId)
-                ->where('year', $selectedYear)
-                ->where('month', $selectedMonth)
-                ->first();
-
             $deptSummaries = collect();
         } else {
             $monthlyPlans = collect();
             $submission = null;
+            $isDraftHiddenForGm = false;
 
             // Load activated goals across departments so GM modal can filter dynamically if needed
             $activatedGoals = AnnualGoal::with('departments')
@@ -88,22 +96,36 @@ class MonthlyPlanController extends Controller
                 ->orderBy('goal_code')
                 ->get();
 
-            $planCounts = MonthlyPlan::where('year', $selectedYear)
-                ->where('month', $selectedMonth)
-                ->selectRaw('department_id, COUNT(*) as total')
-                ->groupBy('department_id')
-                ->pluck('total', 'department_id');
-
             $subsByDept = \App\Models\MonthlySubmission::where('year', $selectedYear)
                 ->where('month', $selectedMonth)
                 ->get()
                 ->keyBy('department_id');
 
-            $deptSummaries = $allDepartments->map(function ($d) use ($planCounts, $subsByDept) {
+            $submittedDeptIds = $subsByDept->filter(fn($s) => is_monthly_plan_submitted($s))->keys()->all();
+
+            $planCounts = MonthlyPlan::where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->when($user->isGM(), function ($q) use ($submittedDeptIds) {
+                    $q->where(function ($subQ) use ($submittedDeptIds) {
+                        $subQ->where('plan_type', 'GM_ADDED');
+                        if (!empty($submittedDeptIds)) {
+                            $subQ->orWhereIn('department_id', $submittedDeptIds);
+                        }
+                    });
+                })
+                ->selectRaw('department_id, COUNT(*) as total')
+                ->groupBy('department_id')
+                ->pluck('total', 'department_id');
+
+            $deptSummaries = $allDepartments->map(function ($d) use ($planCounts, $subsByDept, $user) {
+                $sub = $subsByDept->get($d->id);
+                if ($user->isGM() && $sub && !is_monthly_plan_submitted($sub) && !$sub->isDelayPending()) {
+                    $sub = null;
+                }
                 return [
                     'department' => $d,
                     'plans_count' => (int)($planCounts[$d->id] ?? 0),
-                    'submission' => $subsByDept->get($d->id),
+                    'submission' => $sub,
                 ];
             });
         }
@@ -120,6 +142,7 @@ class MonthlyPlanController extends Controller
             'selectedMonth',
             'planTypeFilter',
             'submission',
+            'isDraftHiddenForGm',
             'deadlineInfo'
         ));
     }

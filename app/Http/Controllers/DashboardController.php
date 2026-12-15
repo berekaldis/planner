@@ -187,32 +187,6 @@ class DashboardController extends Controller
             ->distinct('annual_goal_id')
             ->count('annual_goal_id');
 
-        $totalMonthlyPlans = MonthlyPlan::where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->count();
-
-        // Weekly Tasks execution statistics
-        $tasksQuery = WeeklyTask::where('year', $selectedYear)
-            ->where('month', $selectedMonth);
-
-        $totalTasks = (clone $tasksQuery)->count();
-
-        $doneTasks = DB::table('weekly_tasks as wt')
-            ->join('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
-            ->where('wt.year', $selectedYear)
-            ->where('wt.month', $selectedMonth)
-            ->where('wtr.result', 'DONE')
-            ->count();
-
-        $notDoneTasks = DB::table('weekly_tasks as wt')
-            ->join('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
-            ->where('wt.year', $selectedYear)
-            ->where('wt.month', $selectedMonth)
-            ->where('wtr.result', 'NOT_DONE')
-            ->count();
-
-        $pendingTasks = max(0, $totalTasks - ($doneTasks + $notDoneTasks));
-
         $selectedWeek = (int)$request->query('week', (function_exists('get_current_planning_week') ? get_current_planning_week() : 1) ?: 1);
 
         $selectedDeptId = $request->query('department_id', null);
@@ -231,10 +205,35 @@ class DashboardController extends Controller
             ->get()
             ->keyBy('department_id');
 
+        $submittedMonthlyDeptIds = $monthlySubmissions
+            ->filter(fn($s) => is_monthly_plan_submitted($s))
+            ->keys()
+            ->all();
+
+        $totalMonthlyPlans = MonthlyPlan::where('year', $selectedYear)
+            ->where('month', $selectedMonth)
+            ->when($user->isGM(), function ($q) use ($submittedMonthlyDeptIds) {
+                $q->where(function ($subQ) use ($submittedMonthlyDeptIds) {
+                    $subQ->where('plan_type', 'GM_ADDED');
+                    if (!empty($submittedMonthlyDeptIds)) {
+                        $subQ->orWhereIn('department_id', $submittedMonthlyDeptIds);
+                    }
+                });
+            })
+            ->count();
+
         $allMonthlyPlans = MonthlyPlan::with(['department', 'annualGoal'])
             ->where('year', $selectedYear)
             ->where('month', $selectedMonth)
             ->when($selectedDeptId, fn($q) => $q->where('department_id', $selectedDeptId))
+            ->when($user->isGM(), function ($q) use ($submittedMonthlyDeptIds) {
+                $q->where(function ($subQ) use ($submittedMonthlyDeptIds) {
+                    $subQ->where('plan_type', 'GM_ADDED');
+                    if (!empty($submittedMonthlyDeptIds)) {
+                        $subQ->orWhereIn('department_id', $submittedMonthlyDeptIds);
+                    }
+                });
+            })
             ->orderBy('department_id')
             ->orderBy('plan_type', 'desc')
             ->get();
@@ -296,12 +295,62 @@ class DashboardController extends Controller
             ->get()
             ->keyBy('department_id');
 
-        $weeklyPlans = \App\Models\WeeklyPlan::with('tasks')
+        $weeklyPlansQuery = \App\Models\WeeklyPlan::with('tasks')
             ->where('year', $selectedYear)
             ->where('month', $selectedMonth)
             ->where('week_number', $selectedWeek)
             ->get()
             ->keyBy('department_id');
+
+        if ($user->isGM()) {
+            $weeklyPlans = $weeklyPlansQuery->filter(function ($wp) use ($weeklySubmissions) {
+                $sub = $weeklySubmissions->get($wp->department_id);
+                return is_weekly_plan_submitted($wp, $sub) || $wp->isDelayPending();
+            });
+        } else {
+            $weeklyPlans = $weeklyPlansQuery;
+        }
+
+        // Weekly Tasks execution statistics (month-wide, hiding unsubmitted drafts from GM)
+        if ($user->isGM()) {
+            $monthReports = \App\Models\WeeklyReport::where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->get()
+                ->keyBy(fn($r) => $r->department_id . '_' . $r->week_number);
+            $monthSubs = Submission::where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->get()
+                ->keyBy(fn($s) => $s->department_id . '_' . $s->week_number);
+            $monthSubmittedKeys = [];
+            foreach ($monthReports->keys()->merge($monthSubs->keys())->unique() as $k) {
+                if (is_weekly_performance_submitted($monthReports->get($k), $monthSubs->get($k))) {
+                    $monthSubmittedKeys[$k] = true;
+                }
+            }
+            $monthTasks = WeeklyTask::with('result')
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->get()
+                ->filter(fn($t) => isset($monthSubmittedKeys[$t->department_id . '_' . $t->week_number]));
+            $totalTasks = $monthTasks->count();
+            $doneTasks = $monthTasks->filter(fn($t) => $t->result && $t->result->result === 'DONE')->count();
+            $notDoneTasks = $monthTasks->filter(fn($t) => $t->result && $t->result->result === 'NOT_DONE')->count();
+        } else {
+            $totalTasks = WeeklyTask::where('year', $selectedYear)->where('month', $selectedMonth)->count();
+            $doneTasks = DB::table('weekly_tasks as wt')
+                ->join('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
+                ->where('wt.year', $selectedYear)
+                ->where('wt.month', $selectedMonth)
+                ->where('wtr.result', 'DONE')
+                ->count();
+            $notDoneTasks = DB::table('weekly_tasks as wt')
+                ->join('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
+                ->where('wt.year', $selectedYear)
+                ->where('wt.month', $selectedMonth)
+                ->where('wtr.result', 'NOT_DONE')
+                ->count();
+        }
+        $pendingTasks = max(0, $totalTasks - ($doneTasks + $notDoneTasks));
 
         // Department performance breakdown - optimized single aggregate query
         $deptAggregates = DB::table('weekly_tasks as wt')
@@ -355,6 +404,13 @@ class DashboardController extends Controller
             ]);
 
             $perfStatus = $eval['perf_status'];
+
+            if ($user->isGM() && empty($eval['perf_submitted'])) {
+                $dTotal = 0;
+                $dDone = 0;
+                $dNotDone = 0;
+                $rate = 0;
+            }
 
             $departmentPerformances[] = [
                 'department' => $dept,

@@ -35,38 +35,59 @@ class WeeklyPlanController extends Controller
         $department = $deptId ? Department::findOrFail($deptId) : null;
 
         if ($department) {
-            // Fetch monthly plans for this department & month
+            // Fetch monthly plans for this department & month (hide unsubmitted drafts from GM)
+            $monthlySub = \App\Models\MonthlySubmission::where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->first();
+            $hideDraftMonthlyForGm = $user->isGM() && !is_monthly_plan_submitted($monthlySub);
+
             $monthlyPlans = MonthlyPlan::with('annualGoal')
                 ->where('department_id', $deptId)
                 ->where('year', $selectedYear)
                 ->where('month', $selectedMonth)
+                ->when($hideDraftMonthlyForGm, fn($q) => $q->where('plan_type', 'GM_ADDED'))
                 ->orderBy('plan_type', 'desc')
                 ->get();
 
-            $weeklyPlan = WeeklyPlan::firstOrCreate([
-                'department_id' => $deptId,
-                'year' => $selectedYear,
-                'month' => $selectedMonth,
-                'week_number' => $selectedWeek,
-            ], [
-                'status' => 'DRAFT',
-                'created_by' => $user->id,
-            ]);
-
-            $tasks = WeeklyTask::with(['monthlyPlan.annualGoal', 'result'])
-                ->where('department_id', $deptId)
-                ->where('year', $selectedYear)
-                ->where('month', $selectedMonth)
-                ->where('week_number', $selectedWeek)
-                ->orderBy('plan_type', 'desc')
-                ->orderBy('id')
-                ->get();
+            $weeklyPlan = $user->isGM()
+                ? WeeklyPlan::where('department_id', $deptId)
+                    ->where('year', $selectedYear)
+                    ->where('month', $selectedMonth)
+                    ->where('week_number', $selectedWeek)
+                    ->first()
+                : WeeklyPlan::firstOrCreate([
+                    'department_id' => $deptId,
+                    'year' => $selectedYear,
+                    'month' => $selectedMonth,
+                    'week_number' => $selectedWeek,
+                ], [
+                    'status' => 'DRAFT',
+                    'created_by' => $user->id,
+                ]);
 
             $submission = Submission::where('department_id', $deptId)
                 ->where('year', $selectedYear)
                 ->where('month', $selectedMonth)
                 ->where('week_number', $selectedWeek)
                 ->first();
+
+            $isSubmitted = is_weekly_plan_submitted($weeklyPlan, $submission);
+            $isDraftHiddenForGm = $user->isGM() && !$isSubmitted;
+
+            $tasksQuery = WeeklyTask::with(['monthlyPlan.annualGoal', 'result'])
+                ->where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek);
+
+            if ($isDraftHiddenForGm) {
+                $tasksQuery->where('plan_type', 'GM_ADDED');
+            }
+
+            $tasks = $tasksQuery->orderBy('plan_type', 'desc')
+                ->orderBy('id')
+                ->get();
 
             // Sync GM feedback from WeeklyReport if present
             $weeklyReport = \App\Models\WeeklyReport::where('department_id', $deptId)
@@ -84,9 +105,26 @@ class WeeklyPlanController extends Controller
             $deptSummaries = collect();
         } else {
             // Load monthly plans across departments so GM modal can filter dynamically if Planned is picked
+            $submittedMonthlyDeptIds = $user->isGM()
+                ? \App\Models\MonthlySubmission::where('year', $selectedYear)
+                    ->where('month', $selectedMonth)
+                    ->get()
+                    ->filter(fn($s) => is_monthly_plan_submitted($s))
+                    ->pluck('department_id')
+                    ->all()
+                : [];
+
             $monthlyPlans = MonthlyPlan::with('annualGoal')
                 ->where('year', $selectedYear)
                 ->where('month', $selectedMonth)
+                ->when($user->isGM(), function ($q) use ($submittedMonthlyDeptIds) {
+                    $q->where(function ($subQ) use ($submittedMonthlyDeptIds) {
+                        $subQ->where('plan_type', 'GM_ADDED');
+                        if (!empty($submittedMonthlyDeptIds)) {
+                            $subQ->orWhereIn('department_id', $submittedMonthlyDeptIds);
+                        }
+                    });
+                })
                 ->orderBy('plan_type', 'desc')
                 ->get();
 
@@ -95,13 +133,7 @@ class WeeklyPlanController extends Controller
             $submission = null;
             $weeklyReport = null;
             $lastWeekPerf = [];
-
-            $taskCounts = WeeklyTask::where('year', $selectedYear)
-                ->where('month', $selectedMonth)
-                ->where('week_number', $selectedWeek)
-                ->selectRaw('department_id, COUNT(*) as total')
-                ->groupBy('department_id')
-                ->pluck('total', 'department_id');
+            $isDraftHiddenForGm = false;
 
             $plansByDept = WeeklyPlan::where('year', $selectedYear)
                 ->where('month', $selectedMonth)
@@ -109,11 +141,41 @@ class WeeklyPlanController extends Controller
                 ->get()
                 ->keyBy('department_id');
 
-            $deptSummaries = $allDepartments->map(function ($d) use ($taskCounts, $plansByDept) {
+            $subsByDept = Submission::where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->get()
+                ->keyBy('department_id');
+
+            $submittedDeptIds = $allDepartments->filter(function ($d) use ($plansByDept, $subsByDept) {
+                return is_weekly_plan_submitted($plansByDept->get($d->id), $subsByDept->get($d->id));
+            })->pluck('id')->all();
+
+            $taskCounts = WeeklyTask::where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->when($user->isGM(), function ($q) use ($submittedDeptIds) {
+                    $q->where(function ($subQ) use ($submittedDeptIds) {
+                        $subQ->where('plan_type', 'GM_ADDED');
+                        if (!empty($submittedDeptIds)) {
+                            $subQ->orWhereIn('department_id', $submittedDeptIds);
+                        }
+                    });
+                })
+                ->selectRaw('department_id, COUNT(*) as total')
+                ->groupBy('department_id')
+                ->pluck('total', 'department_id');
+
+            $deptSummaries = $allDepartments->map(function ($d) use ($taskCounts, $plansByDept, $subsByDept, $user) {
+                $wp = $plansByDept->get($d->id);
+                $sub = $subsByDept->get($d->id);
+                if ($user->isGM() && !is_weekly_plan_submitted($wp, $sub) && !($wp && $wp->isDelayPending())) {
+                    $wp = null;
+                }
                 return [
                     'department' => $d,
                     'tasks_count' => (int)($taskCounts[$d->id] ?? 0),
-                    'weekly_plan' => $plansByDept->get($d->id),
+                    'weekly_plan' => $wp,
                 ];
             });
         }
@@ -135,7 +197,8 @@ class WeeklyPlanController extends Controller
             'selectedWeek',
             'submission',
             'lastWeekPerf',
-            'cycleDeadline'
+            'cycleDeadline',
+            'isDraftHiddenForGm'
         ));
     }
 

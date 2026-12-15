@@ -38,38 +38,58 @@ class PerformanceController extends Controller
         $department = $deptId ? Department::findOrFail($deptId) : null;
 
         if ($department) {
-            $tasks = WeeklyTask::with(['monthlyPlan.annualGoal', 'result'])
-                ->where('department_id', $deptId)
-                ->where('year', $selectedYear)
-                ->where('month', $selectedMonth)
-                ->where('week_number', $selectedWeek)
-                ->orderBy('plan_type', 'desc')
-                ->orderBy('id')
-                ->get();
-
-            $achievements = WeeklyAchievement::where('department_id', $deptId)
-                ->where('year', $selectedYear)
-                ->where('month', $selectedMonth)
-                ->where('week_number', $selectedWeek)
-                ->get();
-
-            $challenges = WeeklyChallenge::where('department_id', $deptId)
-                ->where('year', $selectedYear)
-                ->where('month', $selectedMonth)
-                ->where('week_number', $selectedWeek)
-                ->get();
-
             $submission = Submission::where('department_id', $deptId)
                 ->where('year', $selectedYear)
                 ->where('month', $selectedMonth)
                 ->where('week_number', $selectedWeek)
                 ->first();
 
-            $totalTasks = $tasks->count();
-            $doneTasks = $tasks->filter(fn($t) => $t->result && $t->result->result === 'DONE')->count();
-            $notDoneTasks = $tasks->filter(fn($t) => $t->result && $t->result->result === 'NOT_DONE')->count();
-            $unratedTasks = $totalTasks - ($doneTasks + $notDoneTasks);
-            $completionRate = $totalTasks > 0 ? round(($doneTasks / $totalTasks) * 100, 1) : 0;
+            $weeklyReport = WeeklyReport::where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->first();
+
+            $isSubmitted = is_weekly_performance_submitted($weeklyReport, $submission);
+            $isDraftHiddenForGm = $user->isGM() && !$isSubmitted;
+
+            if ($isDraftHiddenForGm) {
+                $tasks = collect();
+                $achievements = collect();
+                $challenges = collect();
+                $totalTasks = 0;
+                $doneTasks = 0;
+                $notDoneTasks = 0;
+                $unratedTasks = 0;
+                $completionRate = 0;
+            } else {
+                $tasks = WeeklyTask::with(['monthlyPlan.annualGoal', 'result'])
+                    ->where('department_id', $deptId)
+                    ->where('year', $selectedYear)
+                    ->where('month', $selectedMonth)
+                    ->where('week_number', $selectedWeek)
+                    ->orderBy('plan_type', 'desc')
+                    ->orderBy('id')
+                    ->get();
+
+                $achievements = WeeklyAchievement::where('department_id', $deptId)
+                    ->where('year', $selectedYear)
+                    ->where('month', $selectedMonth)
+                    ->where('week_number', $selectedWeek)
+                    ->get();
+
+                $challenges = WeeklyChallenge::where('department_id', $deptId)
+                    ->where('year', $selectedYear)
+                    ->where('month', $selectedMonth)
+                    ->where('week_number', $selectedWeek)
+                    ->get();
+
+                $totalTasks = $tasks->count();
+                $doneTasks = $tasks->filter(fn($t) => $t->result && $t->result->result === 'DONE')->count();
+                $notDoneTasks = $tasks->filter(fn($t) => $t->result && $t->result->result === 'NOT_DONE')->count();
+                $unratedTasks = $totalTasks - ($doneTasks + $notDoneTasks);
+                $completionRate = $totalTasks > 0 ? round(($doneTasks / $totalTasks) * 100, 1) : 0;
+            }
 
             $nextWeekTasks = WeeklyTask::where('department_id', $deptId)
                 ->where('year', $selectedYear)
@@ -85,6 +105,7 @@ class PerformanceController extends Controller
             $achievements = collect();
             $challenges = collect();
             $submission = null;
+            $isDraftHiddenForGm = false;
             $totalTasks = 0;
             $doneTasks = 0;
             $notDoneTasks = 0;
@@ -115,7 +136,25 @@ class PerformanceController extends Controller
                 ->get()
                 ->keyBy('department_id');
 
-            $deptSummaries = $allDepartments->map(function ($d) use ($deptAggs, $deptSubs) {
+            $deptReports = WeeklyReport::where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->get()
+                ->keyBy('department_id');
+
+            $deptSummaries = $allDepartments->map(function ($d) use ($deptAggs, $deptSubs, $deptReports, $user) {
+                $sub = $deptSubs->get($d->id);
+                $rep = $deptReports->get($d->id);
+                if ($user->isGM() && !is_weekly_performance_submitted($rep, $sub)) {
+                    return [
+                        'department' => $d,
+                        'total' => 0,
+                        'done' => 0,
+                        'not_done' => 0,
+                        'rate' => 0,
+                        'submission' => ($sub && $sub->isDelayPending()) ? $sub : null,
+                    ];
+                }
                 $agg = $deptAggs->get($d->id);
                 $total = (int)($agg->total ?? 0);
                 $done = (int)($agg->done ?? 0);
@@ -126,7 +165,7 @@ class PerformanceController extends Controller
                     'done' => $done,
                     'not_done' => $notDone,
                     'rate' => $total > 0 ? round(($done / $total) * 100, 1) : 0,
-                    'submission' => $deptSubs->get($d->id),
+                    'submission' => $sub,
                 ];
             });
         }
@@ -141,6 +180,7 @@ class PerformanceController extends Controller
             'achievements',
             'challenges',
             'submission',
+            'isDraftHiddenForGm',
             'totalTasks',
             'doneTasks',
             'notDoneTasks',
@@ -910,6 +950,13 @@ class PerformanceController extends Controller
                 'deadline_carbon' => $deadlineCarbon,
             ]);
 
+            if ($user->isGM() && empty($eval['perf_submitted'])) {
+                $total = 0;
+                $done = 0;
+                $notDone = 0;
+                $rate = 0;
+            }
+
             $matrix[] = [
                 'department' => $dept,
                 'total' => $total,
@@ -933,6 +980,28 @@ class PerformanceController extends Controller
         ));
     }
 
+    protected function getSubmittedWeeklyPairs(string $year, string $month): array
+    {
+        $reports = WeeklyReport::where('year', $year)
+            ->where('month', $month)
+            ->get()
+            ->keyBy(fn($r) => $r->department_id . '_' . $r->week_number);
+
+        $subs = Submission::where('year', $year)
+            ->where('month', $month)
+            ->get()
+            ->keyBy(fn($s) => $s->department_id . '_' . $s->week_number);
+
+        $keys = $reports->keys()->merge($subs->keys())->unique();
+        $submitted = [];
+        foreach ($keys as $key) {
+            if (is_weekly_performance_submitted($reports->get($key), $subs->get($key))) {
+                $submitted[$key] = true;
+            }
+        }
+        return $submitted;
+    }
+
     public function monthlyScorecard(Request $request)
     {
         $user = Auth::user();
@@ -942,29 +1011,42 @@ class PerformanceController extends Controller
         $departments = $user->isDeptHead()
             ? Department::where('id', $user->department_id)->get()
             : Department::where('active', 1)->orderBy('department_name')->get();
+        $submittedPairs = $user->isGM() ? $this->getSubmittedWeeklyPairs($selectedYear, $selectedMonth) : null;
         $monthlyData = [];
 
         foreach ($departments as $dept) {
-            $total = WeeklyTask::where('department_id', $dept->id)
-                ->where('year', $selectedYear)
-                ->where('month', $selectedMonth)
-                ->count();
+            if ($user->isGM()) {
+                $deptTasks = WeeklyTask::with('result')
+                    ->where('department_id', $dept->id)
+                    ->where('year', $selectedYear)
+                    ->where('month', $selectedMonth)
+                    ->get()
+                    ->filter(fn($t) => isset($submittedPairs[$dept->id . '_' . $t->week_number]));
+                $total = $deptTasks->count();
+                $done = $deptTasks->filter(fn($t) => $t->result && $t->result->result === 'DONE')->count();
+                $notDone = $deptTasks->filter(fn($t) => $t->result && $t->result->result === 'NOT_DONE')->count();
+            } else {
+                $total = WeeklyTask::where('department_id', $dept->id)
+                    ->where('year', $selectedYear)
+                    ->where('month', $selectedMonth)
+                    ->count();
 
-            $done = DB::table('weekly_tasks as wt')
-                ->join('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
-                ->where('wt.department_id', $dept->id)
-                ->where('wt.year', $selectedYear)
-                ->where('wt.month', $selectedMonth)
-                ->where('wtr.result', 'DONE')
-                ->count();
+                $done = DB::table('weekly_tasks as wt')
+                    ->join('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
+                    ->where('wt.department_id', $dept->id)
+                    ->where('wt.year', $selectedYear)
+                    ->where('wt.month', $selectedMonth)
+                    ->where('wtr.result', 'DONE')
+                    ->count();
 
-            $notDone = DB::table('weekly_tasks as wt')
-                ->join('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
-                ->where('wt.department_id', $dept->id)
-                ->where('wt.year', $selectedYear)
-                ->where('wt.month', $selectedMonth)
-                ->where('wtr.result', 'NOT_DONE')
-                ->count();
+                $notDone = DB::table('weekly_tasks as wt')
+                    ->join('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
+                    ->where('wt.department_id', $dept->id)
+                    ->where('wt.year', $selectedYear)
+                    ->where('wt.month', $selectedMonth)
+                    ->where('wtr.result', 'NOT_DONE')
+                    ->count();
+            }
 
             $rate = $total > 0 ? round(($done / $total) * 100, 1) : 0;
 
@@ -1002,6 +1084,7 @@ class PerformanceController extends Controller
 
         $notDoneList = $query->select(
             'wt.id as task_id',
+            'wt.department_id',
             'wt.task_title',
             'wt.week_number',
             'wt.plan_type',
@@ -1012,6 +1095,11 @@ class PerformanceController extends Controller
             'wtr.next_action',
             'wtr.expected_completion_date as next_action_deadline'
         )->orderBy('d.department_name')->orderBy('wt.week_number')->get();
+
+        if ($user->isGM()) {
+            $submittedPairs = $this->getSubmittedWeeklyPairs($selectedYear, $selectedMonth);
+            $notDoneList = $notDoneList->filter(fn($row) => isset($submittedPairs[$row->department_id . '_' . $row->week_number]))->values();
+        }
 
         $departments = $user->canAccessAllDepartments()
             ? Department::where('active', 1)->orderBy('department_name')->get()
@@ -1035,6 +1123,10 @@ class PerformanceController extends Controller
         }
 
         $achievements = $query->orderByDesc('id')->get();
+        if ($user->isGM()) {
+            $submittedPairs = $this->getSubmittedWeeklyPairs($selectedYear, $selectedMonth);
+            $achievements = $achievements->filter(fn($item) => isset($submittedPairs[$item->department_id . '_' . $item->week_number]))->values();
+        }
 
         return view('performance.achievements', compact('achievements', 'selectedYear', 'selectedMonth'));
     }
@@ -1054,6 +1146,10 @@ class PerformanceController extends Controller
         }
 
         $challenges = $query->orderByDesc('id')->get();
+        if ($user->isGM()) {
+            $submittedPairs = $this->getSubmittedWeeklyPairs($selectedYear, $selectedMonth);
+            $challenges = $challenges->filter(fn($item) => isset($submittedPairs[$item->department_id . '_' . $item->week_number]))->values();
+        }
 
         return view('performance.challenges', compact('challenges', 'selectedYear', 'selectedMonth'));
     }

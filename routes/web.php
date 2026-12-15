@@ -100,6 +100,8 @@ Route::middleware('auth')->group(function () {
     // Strategy & Monthly Activation
     Route::get('/strategy/annual', [StrategyController::class, 'annualGoals'])->name('strategy.annual');
     Route::post('/strategy/goals', [StrategyController::class, 'storeGoal'])->name('strategy.goals.store');
+    Route::put('/strategy/goals/{id}', [StrategyController::class, 'updateGoal'])->name('strategy.goals.update');
+    Route::delete('/strategy/goals/{id}', [StrategyController::class, 'destroyGoal'])->name('strategy.goals.destroy');
     Route::get('/strategy/activation', [StrategyController::class, 'monthlyActivation'])->name('strategy.activation');
     Route::post('/strategy/activation/toggle', [StrategyController::class, 'toggleActivation'])->name('strategy.activation.toggle');
     Route::post('/strategy/activation/bulk', [StrategyController::class, 'bulkActivation'])->name('strategy.activation.bulk');

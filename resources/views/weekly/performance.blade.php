@@ -196,6 +196,18 @@
             Submitted by {{ $submission->submitter->full_name ?? 'Department Head' }} on {{ $submission->submitted_at ? format_ethiopian_datetime($submission->submitted_at) : '' }}
         </div>
     </div>
+@elseif(!empty($isDraftHiddenForGm))
+    <div class="alert alert-info border-0 shadow-sm d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <i class="fas fa-lock me-2 text-primary"></i>
+            <strong>Weekly Performance Report Not Submitted Yet:</strong> {{ $department->department_name }} has not submitted its Week {{ $selectedWeek }} performance report. Draft evaluations are hidden from General Management until submitted by the Department Head.
+        </div>
+        @if(!empty($cycleDeadline['eth_full_str']))
+            <div class="small text-muted text-nowrap ms-2">
+                Cutoff: <strong>{{ $cycleDeadline['eth_full_str'] }}</strong>
+            </div>
+        @endif
+    </div>
 @elseif(!empty($cycleDeadline['eth_full_str']))
     <div class="alert alert-light border shadow-xs d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-4 py-2 px-3">
         <div class="small text-muted">

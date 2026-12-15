@@ -15,7 +15,7 @@
                 <i class="fas fa-file-invoice me-1"></i> View Official Voucher
             </a>
         @endif
-        @if($department)
+        @if($department && !auth()->user()->isGM())
             <button type="button" class="btn {{ $submission ? 'btn-outline-success' : 'btn-success' }} btn-sm" data-bs-toggle="modal" data-bs-target="#submitPackageModal">
                 <i class="fas {{ $submission ? 'fa-redo' : 'fa-paper-plane' }} me-1"></i> {{ $submission ? 'Re-Submit to GM' : 'Submit to GM' }}
             </button>
@@ -92,6 +92,16 @@
         </div>
         <div class="small text-muted">
             Submitted: {{ $submission->submitted_at ? format_ethiopian_datetime($submission->submitted_at) : '' }}
+        </div>
+    </div>
+@elseif(!empty($isDraftHiddenForGm))
+    <div class="alert alert-info border-0 shadow-sm d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <i class="fas fa-lock me-2 text-primary"></i>
+            <strong>Plans Not Submitted Yet:</strong> {{ $department->department_name }} has not submitted its monthly plan package for {{ $selectedMonth }} {{ $selectedYear }}. Department draft plans are hidden until submitted by the Department Head (you can still add GM Plans below).
+        </div>
+        <div class="small text-muted">
+            Deadline: <strong>{{ $deadlineInfo['deadline_formatted'] ?? 'Day 26' }}</strong>
         </div>
     </div>
 @else

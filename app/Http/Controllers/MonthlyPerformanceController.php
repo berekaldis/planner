@@ -31,43 +31,58 @@ class MonthlyPerformanceController extends Controller
         $department = $deptId ? Department::findOrFail($deptId) : null;
 
         if ($department) {
-            $plans = MonthlyPlan::with(['annualGoal', 'weeklyTasks.result', 'gmCommenter'])
-                ->where('department_id', $deptId)
-                ->where('year', $selectedYear)
-                ->where('month', $selectedMonth)
-                ->orderBy('plan_type', 'desc')
-                ->orderBy('id')
-                ->get();
-
             $report = MonthlyReport::with(['submitter', 'reviewer'])
                 ->where('department_id', $deptId)
                 ->where('year', $selectedYear)
                 ->where('month', $selectedMonth)
                 ->first();
 
-            $totalPlans = $plans->count();
-            $donePlans = $plans->filter(fn($p) => $p->performance_status === 'DONE')->count();
-            $partialPlans = $plans->filter(fn($p) => $p->performance_status === 'PARTIAL')->count();
-            $notDonePlans = $plans->filter(fn($p) => $p->performance_status === 'NOT_DONE')->count();
-            $unratedPlans = $totalPlans - ($donePlans + $partialPlans + $notDonePlans);
-            $completionRate = $this->calculateRate($plans);
+            $isSubmitted = is_monthly_report_submitted($report);
+            $isDraftHiddenForGm = $user->isGM() && !$isSubmitted;
 
-            $weeklyStats = DB::table('weekly_tasks as wt')
-                ->leftJoin('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
-                ->where('wt.department_id', $deptId)
-                ->where('wt.year', $selectedYear)
-                ->where('wt.month', $selectedMonth)
-                ->selectRaw("
-                    COUNT(wt.id) as total_tasks,
-                    SUM(CASE WHEN wtr.result = 'DONE' THEN 1 ELSE 0 END) as done_tasks,
-                    SUM(CASE WHEN wtr.result = 'NOT_DONE' THEN 1 ELSE 0 END) as not_done_tasks
-                ")
-                ->first();
+            if ($isDraftHiddenForGm) {
+                $plans = collect();
+                $totalPlans = 0;
+                $donePlans = 0;
+                $partialPlans = 0;
+                $notDonePlans = 0;
+                $unratedPlans = 0;
+                $completionRate = 0;
+                $weeklyStats = (object)['total_tasks' => 0, 'done_tasks' => 0, 'not_done_tasks' => 0];
+            } else {
+                $plans = MonthlyPlan::with(['annualGoal', 'weeklyTasks.result', 'gmCommenter'])
+                    ->where('department_id', $deptId)
+                    ->where('year', $selectedYear)
+                    ->where('month', $selectedMonth)
+                    ->orderBy('plan_type', 'desc')
+                    ->orderBy('id')
+                    ->get();
+
+                $totalPlans = $plans->count();
+                $donePlans = $plans->filter(fn($p) => $p->performance_status === 'DONE')->count();
+                $partialPlans = $plans->filter(fn($p) => $p->performance_status === 'PARTIAL')->count();
+                $notDonePlans = $plans->filter(fn($p) => $p->performance_status === 'NOT_DONE')->count();
+                $unratedPlans = $totalPlans - ($donePlans + $partialPlans + $notDonePlans);
+                $completionRate = $this->calculateRate($plans);
+
+                $weeklyStats = DB::table('weekly_tasks as wt')
+                    ->leftJoin('weekly_task_results as wtr', 'wt.id', '=', 'wtr.weekly_task_id')
+                    ->where('wt.department_id', $deptId)
+                    ->where('wt.year', $selectedYear)
+                    ->where('wt.month', $selectedMonth)
+                    ->selectRaw("
+                        COUNT(wt.id) as total_tasks,
+                        SUM(CASE WHEN wtr.result = 'DONE' THEN 1 ELSE 0 END) as done_tasks,
+                        SUM(CASE WHEN wtr.result = 'NOT_DONE' THEN 1 ELSE 0 END) as not_done_tasks
+                    ")
+                    ->first();
+            }
 
             $deptSummaries = collect();
         } else {
             $plans = collect();
             $report = null;
+            $isDraftHiddenForGm = false;
             $totalPlans = 0;
             $donePlans = 0;
             $partialPlans = 0;
@@ -76,8 +91,24 @@ class MonthlyPerformanceController extends Controller
             $completionRate = 0;
             $weeklyStats = (object)['total_tasks' => 0, 'done_tasks' => 0, 'not_done_tasks' => 0];
 
-            $planAggs = MonthlyPlan::where('year', $selectedYear)
+            $reportsByDept = MonthlyReport::where('year', $selectedYear)
                 ->where('month', $selectedMonth)
+                ->get()
+                ->keyBy('department_id');
+
+            $submittedDeptIds = $reportsByDept->filter(fn($r) => is_monthly_report_submitted($r))->keys()->all();
+
+            $planAggsQuery = MonthlyPlan::where('year', $selectedYear)
+                ->where('month', $selectedMonth);
+            if ($user->isGM()) {
+                if (empty($submittedDeptIds)) {
+                    $planAggsQuery->whereRaw('1 = 0');
+                } else {
+                    $planAggsQuery->whereIn('department_id', $submittedDeptIds);
+                }
+            }
+
+            $planAggs = $planAggsQuery
                 ->selectRaw("
                     department_id,
                     COUNT(*) as total,
@@ -89,12 +120,20 @@ class MonthlyPerformanceController extends Controller
                 ->get()
                 ->keyBy('department_id');
 
-            $reportsByDept = MonthlyReport::where('year', $selectedYear)
-                ->where('month', $selectedMonth)
-                ->get()
-                ->keyBy('department_id');
+            $deptSummaries = $allDepartments->map(function ($d) use ($planAggs, $reportsByDept, $user) {
+                $rep = $reportsByDept->get($d->id);
+                if ($user->isGM() && !is_monthly_report_submitted($rep)) {
+                    return [
+                        'department' => $d,
+                        'total' => 0,
+                        'done' => 0,
+                        'partial' => 0,
+                        'not_done' => 0,
+                        'rate' => 0,
+                        'report' => ($rep && $rep->isDelayPending()) ? $rep : null,
+                    ];
+                }
 
-            $deptSummaries = $allDepartments->map(function ($d) use ($planAggs, $reportsByDept) {
                 $agg = $planAggs->get($d->id);
                 $total = (int)($agg->total ?? 0);
                 $done = (int)($agg->done ?? 0);
@@ -109,7 +148,7 @@ class MonthlyPerformanceController extends Controller
                     'partial' => $partial,
                     'not_done' => $notDone,
                     'rate' => $rate,
-                    'report' => $reportsByDept->get($d->id),
+                    'report' => $rep,
                 ];
             });
         }
@@ -118,6 +157,7 @@ class MonthlyPerformanceController extends Controller
             'department',
             'plans',
             'report',
+            'isDraftHiddenForGm',
             'totalPlans',
             'donePlans',
             'partialPlans',

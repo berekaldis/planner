@@ -8,6 +8,7 @@ use App\Models\Department;
 use App\Models\MonthlyStrategyActivation;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 class StrategyController extends Controller
@@ -412,6 +413,10 @@ class StrategyController extends Controller
 
     public function storeGoal(Request $request)
     {
+        if (!Auth::user()->hasPermission('create_edit_annual_goals')) {
+            abort(403, 'Permission denied. Only authorized roles (Admin / GM) can create strategic plans.');
+        }
+
         $validated = $request->validate([
             'title' => 'required|string|max:255',
             'goal_code' => 'nullable|string|max:20',
@@ -422,6 +427,7 @@ class StrategyController extends Controller
             'co_owner_department_ids.*' => 'exists:departments,id',
             'priority' => 'nullable|in:HIGH,MEDIUM,LOW',
             'perspective' => 'nullable|in:Financial,Customer,Internal Process,Learning & Growth',
+            'weight' => 'nullable|integer|min:0|max:100',
             'year' => 'nullable|string|max:50',
             'activate_for_month' => 'nullable|string|max:50',
         ]);
@@ -456,6 +462,7 @@ class StrategyController extends Controller
             'status' => 'ACTIVE',
             'year' => $year,
             'perspective' => $validated['perspective'] ?? 'Internal Process',
+            'weight' => $validated['weight'] ?? 0,
             'created_by' => Auth::id(),
         ]);
 
@@ -506,5 +513,105 @@ class StrategyController extends Controller
         }
 
         return back()->with('success', "Strategic plan {$goal->goal_code} created successfully.");
+    }
+
+    public function updateGoal(Request $request, $id)
+    {
+        if (!Auth::user()->hasPermission('create_edit_annual_goals')) {
+            abort(403, 'Permission denied. Only authorized roles (Admin / GM) can edit strategic plans.');
+        }
+
+        $goal = AnnualGoal::findOrFail($id);
+
+        $validated = $request->validate([
+            'title' => 'required|string|max:255',
+            'goal_code' => 'required|string|max:20',
+            'definition_of_done' => 'required|string',
+            'annual_target' => 'nullable|string|max:255',
+            'responsible_department_id' => 'required|exists:departments,id',
+            'co_owner_department_ids' => 'nullable|array',
+            'co_owner_department_ids.*' => 'exists:departments,id',
+            'priority' => 'nullable|in:HIGH,MEDIUM,LOW',
+            'perspective' => 'nullable|in:Financial,Customer,Internal Process,Learning & Growth',
+            'weight' => 'nullable|integer|min:0|max:100',
+            'year' => 'nullable|string|max:50',
+            'status' => 'nullable|in:ACTIVE,INACTIVE',
+        ]);
+
+        $year = !empty($validated['year']) ? $validated['year'] : $goal->year;
+        $target = !empty($validated['annual_target']) ? $validated['annual_target'] : $validated['definition_of_done'];
+
+        $goal->update([
+            'goal_code' => trim($validated['goal_code']),
+            'title' => $validated['title'],
+            'definition_of_done' => $validated['definition_of_done'],
+            'responsible_department_id' => $validated['responsible_department_id'],
+            'annual_target' => $target,
+            'priority' => $validated['priority'] ?? $goal->priority ?? 'HIGH',
+            'perspective' => $validated['perspective'] ?? $goal->perspective ?? 'Internal Process',
+            'weight' => array_key_exists('weight', $validated) && $validated['weight'] !== null ? (int)$validated['weight'] : ($goal->weight ?? 0),
+            'year' => $year,
+            'status' => $validated['status'] ?? $goal->status ?? 'ACTIVE',
+        ]);
+
+        $deptIds = [(int)$validated['responsible_department_id']];
+        if (!empty($validated['co_owner_department_ids'])) {
+            $deptIds = array_unique(array_merge($deptIds, array_map('intval', $validated['co_owner_department_ids'])));
+        }
+        $syncData = [];
+        foreach ($deptIds as $dId) {
+            $syncData[$dId] = ['is_primary' => ($dId == $validated['responsible_department_id']) ? 1 : 0];
+        }
+        $goal->departments()->sync($syncData);
+
+        AuditLog::log('UPDATE_ANNUAL_GOAL', 'strategy', "Updated strategic plan {$goal->goal_code}: {$goal->title}", $goal->id);
+
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => "Strategic plan {$goal->goal_code} updated successfully.",
+                'goal' => $goal->fresh('departments'),
+            ]);
+        }
+
+        return back()->with('success', "Strategic plan {$goal->goal_code} updated successfully.");
+    }
+
+    public function destroyGoal(Request $request, $id)
+    {
+        if (!Auth::user()->hasPermission('delete_annual_goals')) {
+            abort(403, 'Permission denied. Only authorized roles (Admin / GM) can delete strategic plans.');
+        }
+
+        $goal = AnnualGoal::findOrFail($id);
+        $code = $goal->goal_code;
+        $title = $goal->title;
+
+        DB::transaction(function () use ($goal) {
+            if (Schema::hasTable('monthly_strategy_activations')) {
+                MonthlyStrategyActivation::where('annual_goal_id', $goal->id)->delete();
+            }
+            if (Schema::hasTable('annual_goal_departments')) {
+                $goal->departments()->detach();
+            }
+            if (Schema::hasTable('monthly_plans') && Schema::hasColumn('monthly_plans', 'annual_goal_id')) {
+                DB::table('monthly_plans')->where('annual_goal_id', $goal->id)->update(['annual_goal_id' => null]);
+            }
+            if (Schema::hasTable('weekly_tasks') && Schema::hasColumn('weekly_tasks', 'annual_goal_id')) {
+                DB::table('weekly_tasks')->where('annual_goal_id', $goal->id)->update(['annual_goal_id' => null]);
+            }
+            $goal->delete();
+        });
+
+        AuditLog::log('DELETE_ANNUAL_GOAL', 'strategy', "Deleted strategic plan {$code}: {$title}", $id);
+
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => "Strategic plan {$code} deleted successfully.",
+            ]);
+        }
+
+        return back()->with('success', "Strategic plan {$code} deleted successfully.");
     }
 }

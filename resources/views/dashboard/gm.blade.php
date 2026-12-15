@@ -430,7 +430,22 @@
                                 @php
                                     $dept = $dp['department'];
                                     $wPlan = $weeklyPlans[$dept->id] ?? null;
-                                    $planTasks = $wPlan ? $wPlan->tasks : \App\Models\WeeklyTask::where('department_id', $dept->id)->where('year', $selectedYear)->where('month', $selectedMonth)->where('week_number', $selectedWeek)->get();
+                                    if ($wPlan) {
+                                        $planTasks = $wPlan->tasks;
+                                    } elseif (auth()->user()->isGM()) {
+                                        $planTasks = \App\Models\WeeklyTask::where('department_id', $dept->id)
+                                            ->where('year', $selectedYear)
+                                            ->where('month', $selectedMonth)
+                                            ->where('week_number', $selectedWeek)
+                                            ->where('plan_type', 'GM_ADDED')
+                                            ->get();
+                                    } else {
+                                        $planTasks = \App\Models\WeeklyTask::where('department_id', $dept->id)
+                                            ->where('year', $selectedYear)
+                                            ->where('month', $selectedMonth)
+                                            ->where('week_number', $selectedWeek)
+                                            ->get();
+                                    }
                                     $wpStratCount = $planTasks->where('plan_type', 'STRATEGY')->count();
                                     $wpOpsCount = $planTasks->where('plan_type', 'OPERATIONAL')->count();
                                     $wpGmAddedCount = $planTasks->where('plan_type', 'GM_ADDED')->count();
@@ -457,7 +472,7 @@
                                                 ? 'LATE'
                                                 : 'ON_TIME';
                                         }
-                                    } elseif ($planTasks->count() > 0) {
+                                    } elseif (!auth()->user()->isGM() && $planTasks->count() > 0) {
                                         $wpStatus = 'DRAFT';
                                     }
                                 @endphp

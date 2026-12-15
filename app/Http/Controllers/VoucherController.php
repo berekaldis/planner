@@ -43,11 +43,21 @@ class VoucherController extends Controller
 
         $department = Department::with('head')->findOrFail($deptId);
 
-        // Fetch all monthly plans
+        // Fetch Submission record first so GM does not see unsubmitted department draft plans
+        $submission = MonthlySubmission::with('submitter')
+            ->where('department_id', $deptId)
+            ->where('year', $selectedYear)
+            ->where('month', $selectedMonth)
+            ->first();
+
+        $isSubmitted = is_monthly_plan_submitted($submission);
+
+        // Fetch all monthly plans (hide non-GM draft plans when GM views unsubmitted package)
         $plans = MonthlyPlan::with('annualGoal')
             ->where('department_id', $deptId)
             ->where('year', $selectedYear)
             ->where('month', $selectedMonth)
+            ->when($user->isGM() && !$isSubmitted, fn($q) => $q->where('plan_type', 'GM_ADDED'))
             ->orderBy('plan_type', 'desc')
             ->orderBy('id')
             ->get();
@@ -55,13 +65,6 @@ class VoucherController extends Controller
         $strategyPlans = $plans->where('plan_type', 'STRATEGY');
         $operationalPlans = $plans->where('plan_type', 'OPERATIONAL');
         $gmAddedPlans = $plans->where('plan_type', 'GM_ADDED');
-
-        // Fetch Submission record
-        $submission = MonthlySubmission::with('submitter')
-            ->where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->first();
 
         // Calculate timing status
         $timingStatus = 'NOT_SUBMITTED';
@@ -136,26 +139,42 @@ class VoucherController extends Controller
             ->first();
 
         // Tasks list with results
-        $tasks = WeeklyTask::with(['monthlyPlan.annualGoal', 'result'])
-            ->where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->where('week_number', $selectedWeek)
-            ->orderBy('plan_type', 'desc')
-            ->orderBy('id')
-            ->get();
+        $isSubmitted = ($voucherType === 'plan')
+            ? is_weekly_plan_submitted($weeklyPlan, $submission)
+            : is_weekly_performance_submitted($report, $submission);
+        $isDraftHiddenForGm = $user->isGM() && !$isSubmitted;
 
-        $achievements = WeeklyAchievement::where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->where('week_number', $selectedWeek)
-            ->get();
+        if ($isDraftHiddenForGm && $voucherType !== 'plan') {
+            $tasks = collect();
+            $achievements = collect();
+            $challenges = collect();
+        } else {
+            $tasks = WeeklyTask::with(['monthlyPlan.annualGoal', 'result'])
+                ->where('department_id', $deptId)
+                ->where('year', $selectedYear)
+                ->where('month', $selectedMonth)
+                ->where('week_number', $selectedWeek)
+                ->when($isDraftHiddenForGm && $voucherType === 'plan', fn($q) => $q->where('plan_type', 'GM_ADDED'))
+                ->orderBy('plan_type', 'desc')
+                ->orderBy('id')
+                ->get();
 
-        $challenges = WeeklyChallenge::where('department_id', $deptId)
-            ->where('year', $selectedYear)
-            ->where('month', $selectedMonth)
-            ->where('week_number', $selectedWeek)
-            ->get();
+            $achievements = $isDraftHiddenForGm
+                ? collect()
+                : WeeklyAchievement::where('department_id', $deptId)
+                    ->where('year', $selectedYear)
+                    ->where('month', $selectedMonth)
+                    ->where('week_number', $selectedWeek)
+                    ->get();
+
+            $challenges = $isDraftHiddenForGm
+                ? collect()
+                : WeeklyChallenge::where('department_id', $deptId)
+                    ->where('year', $selectedYear)
+                    ->where('month', $selectedMonth)
+                    ->where('week_number', $selectedWeek)
+                    ->get();
+        }
 
         $totalTasks = $tasks->count();
         $doneTasks = $tasks->filter(fn($t) => $t->result && $t->result->result === 'DONE')->count();

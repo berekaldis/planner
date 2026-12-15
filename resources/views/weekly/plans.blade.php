@@ -19,9 +19,11 @@
             <i class="fas fa-plus-circle me-1"></i> {{ auth()->user()->isGM() ? 'Add GM Task' : 'Add Task' }}
         </button>
         @if($department)
-            <button type="button" class="btn {{ ($weeklyPlan && $weeklyPlan->status === 'SUBMITTED') ? 'btn-outline-success' : 'btn-success' }} btn-sm" data-bs-toggle="modal" data-bs-target="#submitWeeklyPlanModal" {{ $tasks->isEmpty() ? 'disabled' : '' }}>
-                <i class="fas {{ ($weeklyPlan && $weeklyPlan->status === 'SUBMITTED') ? 'fa-redo' : 'fa-paper-plane' }} me-1"></i> {{ ($weeklyPlan && $weeklyPlan->status === 'SUBMITTED') ? 'Re-Submit to GM' : 'Submit Plan to GM' }}
-            </button>
+            @if(empty($isDraftHiddenForGm))
+                <button type="button" class="btn {{ ($weeklyPlan && $weeklyPlan->status === 'SUBMITTED') ? 'btn-outline-success' : 'btn-success' }} btn-sm" data-bs-toggle="modal" data-bs-target="#submitWeeklyPlanModal" {{ $tasks->isEmpty() ? 'disabled' : '' }}>
+                    <i class="fas {{ ($weeklyPlan && $weeklyPlan->status === 'SUBMITTED') ? 'fa-redo' : 'fa-paper-plane' }} me-1"></i> {{ ($weeklyPlan && $weeklyPlan->status === 'SUBMITTED') ? 'Re-Submit to GM' : 'Submit Plan to GM' }}
+                </button>
+            @endif
             <a href="{{ route('weekly.performance', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-outline-primary btn-sm" title="Go to Performance & Submit Weekly Cycle to GM">
                 <i class="fas fa-chart-line me-1"></i> Weekly Performance
             </a>
@@ -82,6 +84,18 @@
             <div class="small text-muted">
                 Submitted: {{ $weeklyPlan->updated_at ? format_ethiopian_datetime($weeklyPlan->updated_at) : '' }}
             </div>
+        </div>
+    @elseif(!empty($isDraftHiddenForGm))
+        <div class="alert alert-info border-0 shadow-sm d-flex justify-content-between align-items-center mb-3">
+            <div>
+                <i class="fas fa-lock me-2 text-primary"></i>
+                <strong>Weekly Plan Not Submitted Yet:</strong> {{ $department->department_name }} has not submitted its Week {{ $selectedWeek }} tasks to GM. Department draft tasks are hidden until submitted by the Department Head (you can still add GM Tasks below).
+            </div>
+            @if(!empty($cycleDeadline['eth_full_str']))
+                <div class="small text-muted text-nowrap">
+                    Deadline: <strong>{{ $cycleDeadline['eth_full_str'] }}</strong>
+                </div>
+            @endif
         </div>
     @elseif($tasks->isNotEmpty())
         @php
@@ -259,6 +273,8 @@
                             <td class="text-center">
                                 @if($wp)
                                     {!! format_submission_status_badge($wp->submission_status, $wp->delay_status, $wp->delay_reason) !!}
+                                @elseif(auth()->user()->isGM())
+                                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Not Submitted</span>
                                 @else
                                     <span class="badge bg-secondary-subtle text-secondary border">Draft</span>
                                 @endif

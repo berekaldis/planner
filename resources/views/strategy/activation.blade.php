@@ -8,6 +8,8 @@
     $search = $search ?? '';
     $selectedStatus = $selectedStatus ?? 'ALL';
     $perPage = $perPage ?? 25;
+    $canCreateEditStrategy = auth()->user()->hasPermission('create_edit_annual_goals');
+    $canDeleteStrategy = auth()->user()->hasPermission('delete_annual_goals');
 @endphp
 <!-- Header with Executive Metric Badges -->
 <div class="d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center mb-4 gap-2">
@@ -18,9 +20,11 @@
         <p class="text-muted small mb-0">General Manager authorization portal for activating Annual Strategies for <strong>{{ $selectedMonth }} {{ $selectedYear }}</strong>.</p>
     </div>
     <div class="d-flex align-items-center gap-2">
-        <button type="button" class="btn btn-sm btn-primary d-inline-flex align-items-center gap-1.5 shadow-sm" data-bs-toggle="modal" data-bs-target="#createStrategyPlanModal">
-            <i class="fas fa-plus-circle"></i> Add Strategy Plan
-        </button>
+        @if($canCreateEditStrategy)
+            <button type="button" class="btn btn-sm btn-primary d-inline-flex align-items-center gap-1.5 shadow-sm" data-bs-toggle="modal" data-bs-target="#createStrategyPlanModal">
+                <i class="fas fa-plus-circle"></i> Add Strategy Plan
+            </button>
+        @endif
         <a href="{{ route('strategy.annual', ['year' => $selectedYear]) }}" class="btn btn-sm btn-outline-secondary">
             <i class="fas fa-bullseye me-1"></i> Annual Goals Master
         </a>
@@ -241,7 +245,7 @@
                     <th>Annual Strategic Goal &amp; Definition of Done</th>
                     <th style="width: 200px;">Owner Departments</th>
                     <th style="width: 140px;">Annual Target</th>
-                    <th style="width: 150px;" class="text-center no-print">Status &amp; Action</th>
+                    <th style="width: 210px;" class="text-center no-print">Status &amp; Action</th>
                 </tr>
             </thead>
             <tbody>
@@ -306,15 +310,50 @@
 
                         <!-- 2-in-1 Status & Action Button -->
                         <td class="text-center no-print status-action-col">
-                            <button type="button" 
-                                    class="btn btn-sm {{ $isActive ? 'btn-success text-white' : 'btn-outline-secondary' }} status-action-btn px-3 py-1 shadow-xs fw-semibold"
-                                    id="btn-{{ $goal->id }}"
-                                    data-active="{{ $isActive ? 1 : 0 }}"
-                                    onclick="togglePlan({{ $goal->id }})"
-                                    title="{{ $isActive ? 'Active - Click to deactivate' : 'Inactive - Click to activate' }}">
-                                <i class="fas {{ $isActive ? 'fa-check-circle' : 'fa-circle-xmark' }} me-1"></i>
-                                <span>{{ $isActive ? 'Active' : 'Inactive' }}</span>
-                            </button>
+                            @php
+                                $leadDeptId = (int) ($goal->responsible_department_id ?: ($depts->firstWhere('pivot.is_primary', 1)->id ?? ($depts->first()->id ?? 0)));
+                                $coOwnerIds = $depts->pluck('id')->map(fn($id) => (int) $id)->filter(fn($id) => $id !== $leadDeptId)->values()->all();
+                                $actEditPayload = [
+                                    'id' => $goal->id,
+                                    'goal_code' => $goal->goal_code,
+                                    'title' => $goal->title,
+                                    'annual_target' => $goal->annual_target,
+                                    'definition_of_done' => $goal->definition_of_done,
+                                    'perspective' => $goal->perspective ?? 'Internal Process',
+                                    'weight' => (int) ($goal->weight ?? 0),
+                                    'year' => $goal->year ?? $selectedYear,
+                                    'status' => $goal->status ?? 'ACTIVE',
+                                    'responsible_department_id' => $leadDeptId,
+                                    'co_owner_department_ids' => $coOwnerIds,
+                                ];
+                            @endphp
+                            <div class="d-inline-flex align-items-center justify-content-center gap-1">
+                                <button type="button" 
+                                        class="btn btn-sm {{ $isActive ? 'btn-success text-white' : 'btn-outline-secondary' }} status-action-btn px-3 py-1 shadow-xs fw-semibold"
+                                        id="btn-{{ $goal->id }}"
+                                        data-active="{{ $isActive ? 1 : 0 }}"
+                                        onclick="togglePlan({{ $goal->id }})"
+                                        title="{{ $isActive ? 'Active - Click to deactivate' : 'Inactive - Click to activate' }}">
+                                    <i class="fas {{ $isActive ? 'fa-check-circle' : 'fa-circle-xmark' }} me-1"></i>
+                                    <span>{{ $isActive ? 'Active' : 'Inactive' }}</span>
+                                </button>
+                                @if($canCreateEditStrategy)
+                                    <button type="button" class="btn btn-sm btn-outline-primary px-2 py-1" title="Edit Strategic Plan"
+                                            onclick='openEditActivationGoalModal(@json($actEditPayload))'>
+                                        <i class="fas fa-edit"></i>
+                                    </button>
+                                @endif
+                                @if($canDeleteStrategy)
+                                    <form method="POST" action="{{ route('strategy.goals.destroy', $goal->id) }}" class="d-inline"
+                                          onsubmit="return confirm('Delete strategic plan {{ $goal->goal_code }}? Existing linked monthly plans will remain intact with their strategy link cleared.');">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn btn-sm btn-outline-danger px-2 py-1" title="Delete Strategic Plan">
+                                            <i class="fas fa-trash"></i>
+                                        </button>
+                                    </form>
+                                @endif
+                            </div>
                         </td>
                     </tr>
                 @empty
@@ -585,6 +624,103 @@
         </div>
     </div>
 </div>
+
+@if($canCreateEditStrategy)
+<!-- Modal: Edit Strategy Plan -->
+<div class="modal fade" id="editActivationGoalModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header bg-primary text-white py-3 border-bottom">
+                <h5 class="modal-title fw-bold fs-6 d-flex align-items-center gap-2">
+                    <i class="fas fa-edit"></i> Edit Strategic Plan
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form method="POST" action="" id="editActivationGoalForm">
+                @csrf
+                @method('PUT')
+                <div class="modal-body p-4">
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-3">
+                            <label class="form-label small fw-semibold text-secondary">Goal Code <span class="text-danger">*</span></label>
+                            <input type="text" name="goal_code" id="actEditGoalCode" class="form-control font-monospace" required>
+                        </div>
+                        <div class="col-md-5">
+                            <label class="form-label small fw-semibold text-secondary">Perspective</label>
+                            <select name="perspective" id="actEditGoalPerspective" class="form-select">
+                                <option value="Financial">Financial</option>
+                                <option value="Customer">Customer</option>
+                                <option value="Internal Process">Internal Process</option>
+                                <option value="Learning & Growth">Learning &amp; Growth</option>
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label small fw-semibold text-secondary">Weight %</label>
+                            <input type="number" name="weight" id="actEditGoalWeight" class="form-control" min="0" max="100">
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label small fw-semibold text-secondary">Year <span class="text-danger">*</span></label>
+                            <select name="year" id="actEditGoalYear" class="form-select" required>
+                                @foreach(config('kaldis.planning_years', ['2019 E.C.']) as $y)
+                                    <option value="{{ $y }}">{{ $y }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold text-secondary">Strategic Objective / Title <span class="text-danger">*</span></label>
+                        <input type="text" name="title" id="actEditGoalTitle" class="form-control" required>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold text-secondary">Annual Target</label>
+                        <input type="text" name="annual_target" id="actEditGoalTarget" class="form-control">
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold text-secondary">Target / Definition of Done <span class="text-danger">*</span></label>
+                        <textarea name="definition_of_done" id="actEditGoalDod" class="form-control" rows="2" required></textarea>
+                    </div>
+
+                    <div class="row g-3">
+                        <div class="col-md-5">
+                            <label class="form-label small fw-semibold text-secondary">Lead Responsible Department <span class="text-danger">*</span></label>
+                            <select name="responsible_department_id" id="actEditGoalLeadDept" class="form-select" required>
+                                <option value="">-- Select Lead Department --</option>
+                                @foreach($departments as $dept)
+                                    <option value="{{ $dept->id }}">{{ $dept->department_name }} ({{ $dept->department_code }})</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div class="col-md-5">
+                            <label class="form-label small fw-semibold text-secondary">Co-Owner Departments</label>
+                            <select name="co_owner_department_ids[]" id="actEditGoalCoDepts" class="form-select" multiple>
+                                @foreach($departments as $dept)
+                                    <option value="{{ $dept->id }}">{{ $dept->department_name }} ({{ $dept->department_code }})</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label small fw-semibold text-secondary">Master Status</label>
+                            <select name="status" id="actEditGoalStatus" class="form-select">
+                                <option value="ACTIVE">ACTIVE</option>
+                                <option value="INACTIVE">INACTIVE</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light px-4 py-3 border-top border-light-subtle d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary fw-bold d-inline-flex align-items-center gap-1.5">
+                        <i class="fas fa-save"></i> Save Changes
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+@endif
 @endsection
 
 @section('scripts')
@@ -593,6 +729,32 @@ const PLANNING_YEAR = '{{ $selectedYear }}';
 const PLANNING_MONTH = '{{ $selectedMonth }}';
 const CSRF_TOKEN = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
 let selectedAllAcross = false;
+
+function openEditActivationGoalModal(data) {
+    const form = document.getElementById('editActivationGoalForm');
+    if (!form) return;
+    form.action = "{{ url('/strategy/goals') }}/" + data.id;
+    document.getElementById('actEditGoalCode').value = data.goal_code || '';
+    document.getElementById('actEditGoalPerspective').value = data.perspective || 'Internal Process';
+    document.getElementById('actEditGoalWeight').value = data.weight ?? 0;
+    document.getElementById('actEditGoalYear').value = data.year || PLANNING_YEAR;
+    document.getElementById('actEditGoalTitle').value = data.title || '';
+    document.getElementById('actEditGoalTarget').value = data.annual_target || '';
+    document.getElementById('actEditGoalDod').value = data.definition_of_done || '';
+    document.getElementById('actEditGoalLeadDept').value = data.responsible_department_id || '';
+    document.getElementById('actEditGoalStatus').value = data.status || 'ACTIVE';
+
+    const coSelect = document.getElementById('actEditGoalCoDepts');
+    const coIds = (data.co_owner_department_ids || []).map(String);
+    if (coSelect) {
+        Array.from(coSelect.options).forEach(opt => {
+            opt.selected = coIds.includes(String(opt.value));
+        });
+    }
+
+    const modal = new bootstrap.Modal(document.getElementById('editActivationGoalModal'));
+    modal.show();
+}
 
 /**
  * Handle 1-Click Toggle for a single strategy

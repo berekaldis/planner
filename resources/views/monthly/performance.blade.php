@@ -123,7 +123,7 @@
                                         </div>
                                     @endif
                                 @else
-                                    <span class="badge bg-light text-secondary border">Draft / Not Submitted</span>
+                                    <span class="badge bg-light text-secondary border">{{ auth()->user()->isGM() ? 'Not Submitted' : 'Draft / Not Submitted' }}</span>
                                 @endif
                             </td>
                             <td class="text-end">
@@ -135,6 +135,21 @@
                     @endforeach
                 </tbody>
             </table>
+        </div>
+    </div>
+@elseif(!empty($isDraftHiddenForGm))
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body py-5 text-center">
+            <div class="mb-3">
+                <span class="badge bg-secondary-subtle text-secondary border px-3 py-2">
+                    <i class="fas fa-lock me-1"></i> Not Submitted Yet
+                </span>
+            </div>
+            <h5 class="fw-bold text-dark mb-2">{{ $department->department_name }} — {{ $selectedMonth }} {{ $selectedYear }}</h5>
+            <p class="text-muted small mb-0" style="max-width: 560px; margin: 0 auto;">
+                This department has not submitted its Monthly Performance Report to General Management yet.
+                Draft performance evaluations are hidden until the Department Head clicks <strong>Submit Report to GM</strong>.
+            </p>
         </div>
     </div>
 @else
@@ -160,11 +175,13 @@
                     @endif
                 </div>
             </div>
-            <div>
-                <button type="button" class="btn btn-sm btn-outline-success fw-semibold" data-bs-toggle="modal" data-bs-target="#submitMonthlyReportModal">
-                    <i class="fas fa-redo me-1"></i> Re-Submit Report
-                </button>
-            </div>
+            @if(!auth()->user()->isGM())
+                <div>
+                    <button type="button" class="btn btn-sm btn-outline-success fw-semibold" data-bs-toggle="modal" data-bs-target="#submitMonthlyReportModal">
+                        <i class="fas fa-redo me-1"></i> Re-Submit Report
+                    </button>
+                </div>
+            @endif
         </div>
     @else
         <div class="alert alert-secondary border-0 shadow-sm d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
@@ -178,11 +195,13 @@
                     Evaluate each monthly plan deliverable as DONE or NOT DONE below, then click <strong>Submit Report to GM</strong> so management can review and confirm performance.
                 </div>
             </div>
-            <div>
-                <button type="button" class="btn btn-sm btn-success fw-semibold" data-bs-toggle="modal" data-bs-target="#submitMonthlyReportModal" {{ ($totalPlans === 0 || $unratedPlans > 0) ? 'disabled' : '' }} title="{{ $unratedPlans > 0 ? 'Evaluate all pending plans before submitting' : '' }}">
-                    <i class="fas fa-paper-plane me-1"></i> Submit Report to GM
-                </button>
-            </div>
+            @if(!auth()->user()->isGM())
+                <div>
+                    <button type="button" class="btn btn-sm btn-success fw-semibold" data-bs-toggle="modal" data-bs-target="#submitMonthlyReportModal" {{ ($totalPlans === 0 || $unratedPlans > 0) ? 'disabled' : '' }} title="{{ $unratedPlans > 0 ? 'Evaluate all pending plans before submitting' : '' }}">
+                        <i class="fas fa-paper-plane me-1"></i> Submit Report to GM
+                    </button>
+                </div>
+            @endif
         </div>
     @endif
 
@@ -260,11 +279,15 @@
 
         @if($plans->isEmpty())
             <div class="card-body text-center py-5 text-muted">
-                <i class="fas fa-clipboard-list fs-2 mb-2 text-secondary opacity-50"></i>
-                <p class="mb-2 fw-semibold">No monthly plan deliverables found for {{ $department->department_name }} in {{ $selectedMonth }} {{ $selectedYear }}.</p>
-                <a href="{{ route('monthly.plans', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth]) }}" class="btn btn-sm btn-kaldis">
-                    <i class="fas fa-plus-circle me-1"></i> Add Monthly Plans
-                </a>
+                <i class="fas {{ !empty($isDraftHiddenForGm) ? 'fa-lock text-primary' : 'fa-clipboard-list text-secondary' }} fs-2 mb-2 opacity-50"></i>
+                @if(!empty($isDraftHiddenForGm))
+                    <p class="mb-0 fw-semibold">Performance draft is hidden until {{ $department->department_name }} submits the {{ $selectedMonth }} {{ $selectedYear }} Monthly Performance Report.</p>
+                @else
+                    <p class="mb-2 fw-semibold">No monthly plan deliverables found for {{ $department->department_name }} in {{ $selectedMonth }} {{ $selectedYear }}.</p>
+                    <a href="{{ route('monthly.plans', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth]) }}" class="btn btn-sm btn-kaldis">
+                        <i class="fas fa-plus-circle me-1"></i> Add Monthly Plans
+                    </a>
+                @endif
             </div>
         @else
             <div class="table-responsive">

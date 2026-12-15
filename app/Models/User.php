@@ -132,4 +132,29 @@ class User extends Authenticatable
     {
         return $this->isSuperAdmin() || $this->isGM();
     }
+
+    public function getPermissionRoleKey(): string
+    {
+        $name = strtolower((string) ($this->role->name ?? ''));
+        if ($name === 'it_admin') {
+            return 'it_admin';
+        }
+        if ($name === 'super_admin') {
+            return 'super_admin';
+        }
+        if (in_array($name, ['gm_management', 'gm', 'general_manager'], true)) {
+            return 'gm_management';
+        }
+        if (in_array($name, ['dept_head', 'department_head'], true)) {
+            return 'dept_head';
+        }
+        return $name ?: 'viewer';
+    }
+
+    public function hasPermission(string $permissionKey): bool
+    {
+        return function_exists('user_has_permission')
+            ? user_has_permission($permissionKey, $this)
+            : ($this->isSuperAdmin() || $this->isGM());
+    }
 }
