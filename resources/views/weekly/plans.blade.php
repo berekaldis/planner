@@ -691,8 +691,8 @@
                         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
                             <div>
                                 <i class="fas fa-info-circle me-1"></i>
-                                @if($selectedWeek >= 2)
-                                    Submitting <strong>Week {{ $selectedWeek }} Plan</strong> together with <strong>Week {{ $selectedWeek - 1 }} Performance</strong> notifies GM and Department Head via Telegram.
+                                @if(!empty($lastWeekPerf['has_data']))
+                                    Submitting <strong>Week {{ $selectedWeek }} Plan</strong> together with <strong>{{ $lastWeekPerf['prev_month'] }} Week {{ $lastWeekPerf['prev_week'] }} Performance</strong> notifies GM and Department Head via Telegram.
                                 @else
                                     Submitting this plan notifies General Management and the Department Head via Telegram.
                                 @endif

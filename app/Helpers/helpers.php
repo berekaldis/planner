@@ -990,18 +990,8 @@ if (!function_exists('get_last_week_performance_data')) {
             $prevMonth = $months[$prevMonthIndex];
             $prevYear = "{$prevYearNum} E.C.";
 
-            // Find the latest week in the previous month that had reports or tasks
-            $maxReportWeek = \App\Models\WeeklyReport::where('department_id', $deptId)
-                ->where('year', $prevYear)
-                ->where('month', $prevMonth)
-                ->max('week_number');
-
-            $maxTaskWeek = \App\Models\WeeklyTask::where('department_id', $deptId)
-                ->where('year', $prevYear)
-                ->where('month', $prevMonth)
-                ->max('week_number');
-
-            $prevWeek = (int)($maxReportWeek ?: ($maxTaskWeek ?: 4));
+            // Always pair Week 1 of a new month with Week 5 of the previous month
+            $prevWeek = 5;
         }
 
         // Query WeeklyReport first
