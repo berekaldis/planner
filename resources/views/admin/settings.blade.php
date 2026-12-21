@@ -59,89 +59,208 @@
                 @csrf
                 
                 <div class="row g-4">
-                    <!-- Column 1: Submission Deadlines & Planning Cycles -->
+                    <!-- Column 1: Plan & Performance Submission Definitions -->
                     <div class="col-lg-6">
                         <div class="card h-100 border-0 shadow-sm" style="border-radius: 12px;">
                             <div class="card-header bg-transparent border-0 pt-4 px-4 pb-0">
                                 <h6 class="fw-bold text-dark mb-1">
-                                    <i class="fas fa-clock text-warning me-2"></i> Ethiopian Submission Deadlines
+                                    <i class="fas fa-clock text-warning me-2"></i> Plan &amp; Performance Submission Deadlines
                                 </h6>
-                                <p class="text-muted small mb-0">Define on-time cutoffs for Monthly Plans and Weekly Deliverables.</p>
+                                <p class="text-muted small mb-0">Define on-time submission cutoffs and pairing rules for Monthly and Weekly Plans &amp; Performance.</p>
                             </div>
-                            <div class="card-body p-4 d-flex flex-column gap-3.5">
+                            <div class="card-body p-4 d-flex flex-column gap-3">
 
-                                <!-- Monthly Plan Deadline -->
                                 @php
+                                    $activeYearVal = get_current_planning_year();
+                                    $activeMonthVal = get_current_planning_month();
+
+                                    // 1. Monthly Plan Settings
+                                    $savedMonthlyPeriod = $settings['monthly_plan_deadline_period']->setting_value ?? 'prev_month';
                                     $savedMonthlyDay = (int)($settings['monthly_plan_deadline_day']->setting_value ?? $settings['monthly_deadline_day']->setting_value ?? 26);
-                                    if ($savedMonthlyDay < 20 || $savedMonthlyDay > 30) { $savedMonthlyDay = 26; }
+                                    if ($savedMonthlyDay < 15 || $savedMonthlyDay > 30) { $savedMonthlyDay = 26; }
                                     $savedMonthlyTime = $settings['monthly_plan_deadline_time']->setting_value ?? '17:00';
+                                    $monthlyPlanPreview = get_monthly_plan_deadline_info($activeMonthVal, $activeYearVal);
+
+                                    // 2. Monthly Performance Settings
+                                    $savedMonthlyPerfPeriod = $settings['monthly_performance_deadline_period']->setting_value ?? 'next_month';
+                                    $savedMonthlyPerfDay = (int)($settings['monthly_performance_deadline_day']->setting_value ?? ($savedMonthlyPerfPeriod === 'same_month' ? 30 : 5));
+                                    if ($savedMonthlyPerfDay < 1 || $savedMonthlyPerfDay > 30) { $savedMonthlyPerfDay = 5; }
+                                    $savedMonthlyPerfTime = $settings['monthly_performance_deadline_time']->setting_value ?? '17:00';
+                                    $monthlyPerfPreview = get_monthly_performance_deadline_info($activeMonthVal, $activeYearVal);
+
+                                    // 3. Weekly Performance & Weekly Plan Settings
+                                    $savedWeeklyDay = $settings['weekly_deadline_day']->setting_value ?? 'Monday';
+                                    $savedWeeklyTime = $settings['weekly_deadline_time']->setting_value ?? '12:30';
+                                    $savedWeeklyPlanDay = $settings['weekly_plan_deadline_day']->setting_value ?? $savedWeeklyDay;
+                                    $savedWeeklyPlanTime = $settings['weekly_plan_deadline_time']->setting_value ?? $savedWeeklyTime;
+                                    $savedPrevMonthLastWeek = (int)($settings['weekly_prev_month_last_week']->setting_value ?? 5);
+                                    if (!in_array($savedPrevMonthLastWeek, [4, 5], true)) { $savedPrevMonthLastWeek = 5; }
+                                    $weekdaysList = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
                                 @endphp
-                                <div class="p-3.5 rounded-3 border border-warning-subtle bg-warning bg-opacity-10">
-                                    <div class="d-flex align-items-center justify-content-between mb-2">
+
+                                <!-- 1. Monthly Plan Submission -->
+                                <div class="p-3 rounded-3 border border-warning-subtle bg-warning bg-opacity-10">
+                                    <div class="d-flex align-items-center justify-content-between mb-1.5">
                                         <label class="fw-bold text-dark small text-uppercase mb-0">
                                             <i class="fas fa-calendar-alt text-warning me-1.5"></i>
-                                            Monthly Plan Submission Deadline
+                                            Monthly Plan Submission
                                         </label>
                                         <span class="badge bg-warning text-dark fw-bold" id="monthlyTimeBadge">
                                             {{ format_time_with_ethiopian_lt($savedMonthlyTime) }}
                                         </span>
                                     </div>
-                                    <p class="text-muted small mb-3">
-                                        <strong>Governance Rule:</strong> The monthly plan package is due on <strong>Day 26 of the preceding Ethiopian month</strong> (e.g. <em>Hidar plan must be submitted by Tikimt 26</em>).
+                                    <p class="text-muted small mb-2">
+                                        Due <strong>Day {{ $savedMonthlyDay }}</strong> of the {{ $savedMonthlyPeriod === 'same_month' ? 'same' : 'preceding' }} Ethiopian month &bull; Active ({{ $activeMonthVal }}): <strong>{{ $monthlyPlanPreview['deadline_formatted'] }}</strong>.
                                     </p>
                                     <div class="row g-2">
-                                        <div class="col-6">
-                                            <label class="form-label small fw-semibold text-secondary">Preceding Month Cutoff Day</label>
+                                        <div class="col-4">
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Month Rule</label>
+                                            <select name="monthly_plan_deadline_period" class="form-select form-select-sm">
+                                                <option value="prev_month" {{ $savedMonthlyPeriod === 'prev_month' ? 'selected' : '' }}>Preceding Month</option>
+                                                <option value="same_month" {{ $savedMonthlyPeriod === 'same_month' ? 'selected' : '' }}>Same Month</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-4">
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Cutoff Day</label>
                                             <select name="monthly_plan_deadline_day" class="form-select form-select-sm">
-                                                @for($d = 20; $d <= 30; $d++)
+                                                @for($d = 15; $d <= 30; $d++)
                                                     <option value="{{ $d }}" {{ $savedMonthlyDay === $d ? 'selected' : '' }}>
-                                                        Day {{ $d }} of Month {{ $d === 26 ? '(Standard: Day 26)' : '' }}
+                                                        Day {{ $d }}{{ $d === 26 ? ' (Std)' : '' }}
                                                     </option>
                                                 @endfor
                                             </select>
                                         </div>
-                                        <div class="col-6">
-                                            <label class="form-label small fw-semibold text-secondary">Cutoff Time (EAT / Western)</label>
+                                        <div class="col-4">
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Cutoff Time</label>
                                             <input type="time" name="monthly_plan_deadline_time" id="monthlyTimeInput" class="form-control form-control-sm" 
                                                    value="{{ $savedMonthlyTime }}" required onchange="updateTimeBadge('monthlyTimeInput', 'monthlyTimeBadge')">
                                         </div>
                                     </div>
                                 </div>
 
-                                <!-- Weekly Plan & Performance Deadline -->
-                                @php
-                                    $savedWeeklyDay = $settings['weekly_deadline_day']->setting_value ?? 'Monday';
-                                    $savedWeeklyTime = $settings['weekly_deadline_time']->setting_value ?? '12:30';
-                                @endphp
-                                <div class="p-3.5 rounded-3 border border-primary-subtle bg-primary bg-opacity-10">
-                                    <div class="d-flex align-items-center justify-content-between mb-2">
+                                <!-- 2. Monthly Performance Submission -->
+                                <div class="p-3 rounded-3 border border-success-subtle bg-success bg-opacity-10">
+                                    <div class="d-flex align-items-center justify-content-between mb-1.5">
                                         <label class="fw-bold text-dark small text-uppercase mb-0">
-                                            <i class="fas fa-tasks text-primary me-1.5"></i>
-                                            Weekly Plan &amp; Performance Deadline
+                                            <i class="fas fa-clipboard-check text-success me-1.5"></i>
+                                            Monthly Performance Submission
                                         </label>
-                                        <span class="badge bg-primary text-white fw-bold" id="weeklyTimeBadge">
+                                        <span class="badge bg-success text-white fw-bold" id="monthlyPerfTimeBadge">
+                                            {{ format_time_with_ethiopian_lt($savedMonthlyPerfTime) }}
+                                        </span>
+                                    </div>
+                                    <p class="text-muted small mb-2">
+                                        Monthly evaluation report due <strong>Day {{ $savedMonthlyPerfDay }}</strong> of the {{ $savedMonthlyPerfPeriod === 'same_month' ? 'same' : 'following' }} month &bull; Active ({{ $activeMonthVal }}): <strong>{{ $monthlyPerfPreview['deadline_formatted'] }}</strong>.
+                                    </p>
+                                    <div class="row g-2">
+                                        <div class="col-4">
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Month Rule</label>
+                                            <select name="monthly_performance_deadline_period" class="form-select form-select-sm">
+                                                <option value="next_month" {{ $savedMonthlyPerfPeriod === 'next_month' ? 'selected' : '' }}>Following Month</option>
+                                                <option value="same_month" {{ $savedMonthlyPerfPeriod === 'same_month' ? 'selected' : '' }}>Same Month</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-4">
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Cutoff Day</label>
+                                            <select name="monthly_performance_deadline_day" class="form-select form-select-sm">
+                                                @for($d = 1; $d <= 30; $d++)
+                                                    <option value="{{ $d }}" {{ $savedMonthlyPerfDay === $d ? 'selected' : '' }}>
+                                                        Day {{ $d }}{{ $d === 5 ? ' (Rec)' : '' }}
+                                                    </option>
+                                                @endfor
+                                            </select>
+                                        </div>
+                                        <div class="col-4">
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Cutoff Time</label>
+                                            <input type="time" name="monthly_performance_deadline_time" id="monthlyPerfTimeInput" class="form-control form-control-sm" 
+                                                   value="{{ $savedMonthlyPerfTime }}" required onchange="updateTimeBadge('monthlyPerfTimeInput', 'monthlyPerfTimeBadge')">
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- 3. Weekly Plan Submission -->
+                                <div class="p-3 rounded-3 border border-primary-subtle bg-primary bg-opacity-10">
+                                    <div class="d-flex align-items-center justify-content-between mb-1.5">
+                                        <label class="fw-bold text-dark small text-uppercase mb-0">
+                                            <i class="fas fa-calendar-week text-primary me-1.5"></i>
+                                            Weekly Plan Submission
+                                        </label>
+                                        <span class="badge bg-primary text-white fw-bold" id="weeklyPlanTimeBadge">
+                                            {{ format_time_with_ethiopian_lt($savedWeeklyPlanTime) }}
+                                        </span>
+                                    </div>
+                                    <p class="text-muted small mb-2">
+                                        <strong>Rule:</strong> Week 2+ Plan submits with prior week performance every <strong>{{ $savedWeeklyPlanDay }}</strong>. Week 1 Plan pairs with prior month <strong>Week {{ $savedPrevMonthLastWeek }}</strong>.
+                                    </p>
+                                    <div class="row g-2">
+                                        <div class="col-4">
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Submission Day</label>
+                                            <select name="weekly_plan_deadline_day" class="form-select form-select-sm">
+                                                @foreach($weekdaysList as $day)
+                                                    <option value="{{ $day }}" {{ $savedWeeklyPlanDay === $day ? 'selected' : '' }}>{{ $day }}</option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+                                        <div class="col-4">
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Cutoff Time</label>
+                                            <input type="time" name="weekly_plan_deadline_time" id="weeklyPlanTimeInput" class="form-control form-control-sm" 
+                                                   value="{{ $savedWeeklyPlanTime }}" required onchange="updateTimeBadge('weeklyPlanTimeInput', 'weeklyPlanTimeBadge')">
+                                        </div>
+                                        <div class="col-4">
+                                            <label class="form-label small fw-semibold text-secondary mb-1">W1 Prior Week</label>
+                                            <select name="weekly_prev_month_last_week" class="form-select form-select-sm">
+                                                <option value="5" {{ $savedPrevMonthLastWeek === 5 ? 'selected' : '' }}>Week 5 (Std)</option>
+                                                <option value="4" {{ $savedPrevMonthLastWeek === 4 ? 'selected' : '' }}>Week 4</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- 4. Weekly Performance Submission -->
+                                <div class="p-3 rounded-3 border border-info-subtle bg-info bg-opacity-10">
+                                    <div class="d-flex align-items-center justify-content-between mb-1.5">
+                                        <label class="fw-bold text-dark small text-uppercase mb-0">
+                                            <i class="fas fa-tasks text-info me-1.5"></i>
+                                            Weekly Performance Submission
+                                        </label>
+                                        <span class="badge bg-info text-dark fw-bold" id="weeklyTimeBadge">
                                             {{ format_time_with_ethiopian_lt($savedWeeklyTime) }}
                                         </span>
                                     </div>
-                                    <p class="text-muted small mb-3">
-                                        <strong>Governance Rule:</strong> Weekly performance and next week's plan are always submitted together every <strong>{{ $savedWeeklyDay }} at 6:30 Ethiopian Local Time</strong> (12:30 PM Western / EAT) (e.g. <em>Week 1 Performance and Week 2 Plan submit on Week 2 Monday at 6:30 LT</em>).
+                                    <p class="text-muted small mb-2">
+                                        <strong>Rule:</strong> Week <em>W</em> Performance Report is due every Week <em>W+1</em> <strong>{{ $savedWeeklyDay }} at {{ format_time_with_ethiopian_lt($savedWeeklyTime) }}</strong>.
                                     </p>
                                     <div class="row g-2">
                                         <div class="col-6">
-                                            <label class="form-label small fw-semibold text-secondary">Submission Day</label>
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Submission Day</label>
                                             <select name="weekly_deadline_day" class="form-select form-select-sm">
-                                                @foreach(['Sunday', 'Monday', 'Tuesday'] as $day)
+                                                @foreach($weekdaysList as $day)
                                                     <option value="{{ $day }}" {{ $savedWeeklyDay === $day ? 'selected' : '' }}>{{ $day }}</option>
                                                 @endforeach
                                             </select>
                                         </div>
                                         <div class="col-6">
-                                            <label class="form-label small fw-semibold text-secondary">Cutoff Time (EAT / Western)</label>
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Cutoff Time (EAT / Western)</label>
                                             <input type="time" name="weekly_deadline_time" id="weeklyTimeInput" class="form-control form-control-sm" 
                                                    value="{{ $savedWeeklyTime }}" required onchange="updateTimeBadge('weeklyTimeInput', 'weeklyTimeBadge')">
                                         </div>
                                     </div>
                                 </div>
+
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Column 2: Active Period & Operational Submission Policies -->
+                    <div class="col-lg-6">
+                        <div class="card h-100 border-0 shadow-sm" style="border-radius: 12px;">
+                            <div class="card-header bg-transparent border-0 pt-4 px-4 pb-0">
+                                <h6 class="fw-bold text-dark mb-1">
+                                    <i class="fas fa-shield-halved text-success me-2"></i> Active Period &amp; Submission Policies
+                                </h6>
+                                <p class="text-muted small mb-0">Control the active planning period, mandatory checks, vouchers, and security policies.</p>
+                            </div>
+                            <div class="card-body p-4 d-flex flex-column gap-3">
 
                                 <!-- Active Ethiopian Planning Period -->
                                 @php
@@ -151,14 +270,14 @@
                                     $years = get_planning_years();
                                     $months = get_ethiopian_months();
                                 @endphp
-                                <div class="p-3.5 rounded-3 border border-secondary-subtle bg-light">
+                                <div class="p-3 rounded-3 border border-secondary-subtle bg-light">
                                     <label class="fw-bold text-dark small text-uppercase mb-2">
                                         <i class="far fa-calendar text-secondary me-1.5"></i>
                                         Active Planning Period (Auto or Manual Override)
                                     </label>
                                     <div class="row g-2">
                                         <div class="col-6">
-                                            <label class="form-label small fw-semibold text-secondary">Planning Year</label>
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Planning Year</label>
                                             <select name="current_planning_year" class="form-select form-select-sm">
                                                 <option value="AUTO" {{ ($savedYear === 'AUTO' || empty($savedYear)) ? 'selected' : '' }}>
                                                     Auto: Ethiopian Calendar ({{ $ethPeriod['year'] }})
@@ -169,7 +288,7 @@
                                             </select>
                                         </div>
                                         <div class="col-6">
-                                            <label class="form-label small fw-semibold text-secondary">Planning Month</label>
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Planning Month</label>
                                             <select name="current_planning_month" class="form-select form-select-sm">
                                                 <option value="AUTO" {{ ($savedMonth === 'AUTO' || empty($savedMonth)) ? 'selected' : '' }}>
                                                     Auto: Ethiopian Calendar ({{ $ethPeriod['month'] }})
@@ -183,21 +302,6 @@
                                         </div>
                                     </div>
                                 </div>
-
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Column 2: Governance & Operational Policies -->
-                    <div class="col-lg-6">
-                        <div class="card h-100 border-0 shadow-sm" style="border-radius: 12px;">
-                            <div class="card-header bg-transparent border-0 pt-4 px-4 pb-0">
-                                <h6 class="fw-bold text-dark mb-1">
-                                    <i class="fas fa-shield-halved text-success me-2"></i> Planning &amp; Operational Policies
-                                </h6>
-                                <p class="text-muted small mb-0">Control plan creation rules, voucher accessibility, and password policies.</p>
-                            </div>
-                            <div class="card-body p-4 d-flex flex-column gap-3.5">
 
                                 <!-- Policy 1: Strategy Goal Requirement -->
                                 @php

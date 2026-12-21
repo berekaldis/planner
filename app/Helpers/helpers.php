@@ -459,10 +459,18 @@ if (!function_exists('get_monthly_plan_deadline_info')) {
         $deadlineYearStr = "{$deadlineYearNum} E.C.";
 
         $rawDay = (int)kaldis_setting('monthly_plan_deadline_day', kaldis_setting('monthly_deadline_day', 26));
-        // Strict Governance Rule: Monthly plan deadline is Day 26 of the preceding Ethiopian month.
-        // Guard against any misconfigured/corrupted values (< 20) in system_settings.
-        $deadlineDay = ($rawDay >= 20 && $rawDay <= 30) ? $rawDay : 26;
+        // Strict Governance Rule: Monthly plan deadline is Day 26 of the preceding Ethiopian month by default.
+        // Guard against any misconfigured/corrupted values (< 15) in system_settings.
+        $deadlineDay = ($rawDay >= 15 && $rawDay <= 30) ? $rawDay : 26;
         $deadlineTime = kaldis_setting('monthly_plan_deadline_time', '17:00');
+        $deadlinePeriod = kaldis_setting('monthly_plan_deadline_period', 'prev_month');
+
+        if ($deadlinePeriod === 'same_month') {
+            $deadlineMonthNum = $mNum;
+            $deadlineYearNum = $yNum;
+            $deadlineMonthName = $months[$deadlineMonthNum];
+            $deadlineYearStr = "{$deadlineYearNum} E.C.";
+        }
 
         $timeParts = explode(':', $deadlineTime);
         $hour = (int)($timeParts[0] ?? 17);
@@ -485,6 +493,85 @@ if (!function_exists('get_monthly_plan_deadline_info')) {
         return [
             'planned_month' => $plannedMonth,
             'planned_year' => $plannedYear,
+            'deadline_period' => $deadlinePeriod,
+            'deadline_month' => $deadlineMonthName,
+            'deadline_year' => $deadlineYearStr,
+            'deadline_day' => $deadlineDay,
+            'deadline_time' => $deadlineTime,
+            'deadline_carbon' => $deadlineCarbon,
+            'deadline_formatted' => "{$deadlineMonthName} {$deadlineDay}, {$deadlineYearStr} at {$ethTimeStr}",
+            'is_late' => $isLate,
+            'status' => $isLate ? 'LATE' : 'ON_TIME',
+            'compliance' => $isLate ? 'LATE' : 'ON_TIME',
+        ];
+    }
+}
+
+if (!function_exists('get_monthly_performance_deadline_info')) {
+    /**
+     * Compute the official Monthly Performance Report submission deadline.
+     * Configured in System Settings via:
+     * - monthly_performance_deadline_period ('next_month' default or 'same_month')
+     * - monthly_performance_deadline_day (default 5 of following month, or 30 for same month)
+     * - monthly_performance_deadline_time (default '17:00' / 11:00 LT)
+     */
+    function get_monthly_performance_deadline_info(string $plannedMonth, string $plannedYear, $submittedAt = null): array
+    {
+        $months = [
+            1 => 'Meskerem', 2 => 'Tikimt', 3 => 'Hidar', 4 => 'Tahsas',
+            5 => 'Tir', 6 => 'Yakatit', 7 => 'Megabit', 8 => 'Miazia',
+            9 => 'Ginbot', 10 => 'Sene', 11 => 'Hamle', 12 => 'Nehase'
+        ];
+        $normalized = normalize_ethiopian_month($plannedMonth);
+        $mNum = array_search($normalized, $months);
+        if (!$mNum) {
+            $mNum = 1;
+        }
+
+        $yNum = (int)preg_replace('/[^0-9]/', '', $plannedYear) ?: 2019;
+        $deadlinePeriod = kaldis_setting('monthly_performance_deadline_period', 'next_month');
+        $rawDay = (int)kaldis_setting('monthly_performance_deadline_day', $deadlinePeriod === 'same_month' ? 30 : 5);
+        $deadlineDay = ($rawDay >= 1 && $rawDay <= 30) ? $rawDay : ($deadlinePeriod === 'same_month' ? 30 : 5);
+        $deadlineTime = kaldis_setting('monthly_performance_deadline_time', '17:00');
+
+        if ($deadlinePeriod === 'same_month') {
+            $deadlineMonthNum = $mNum;
+            $deadlineYearNum = $yNum;
+        } else {
+            if ($mNum === 12) {
+                $deadlineMonthNum = 1; // Meskerem of next year
+                $deadlineYearNum = $yNum + 1;
+            } else {
+                $deadlineMonthNum = $mNum + 1;
+                $deadlineYearNum = $yNum;
+            }
+        }
+
+        $deadlineMonthName = $months[$deadlineMonthNum];
+        $deadlineYearStr = "{$deadlineYearNum} E.C.";
+
+        $timeParts = explode(':', $deadlineTime);
+        $hour = (int)($timeParts[0] ?? 17);
+        $min = (int)($timeParts[1] ?? 0);
+
+        [$gy, $gm, $gd] = ethiopian_to_gregorian_date($deadlineYearNum, $deadlineMonthNum, $deadlineDay);
+        $deadlineCarbon = \Carbon\Carbon::create($gy, $gm, $gd, $hour, $min, 0, 'Africa/Addis_Ababa');
+
+        if ($submittedAt instanceof \DateTimeInterface) {
+            $evalTime = \Carbon\Carbon::instance($submittedAt)->timezone('Africa/Addis_Ababa');
+        } elseif ($submittedAt) {
+            $evalTime = \Carbon\Carbon::parse($submittedAt, 'Africa/Addis_Ababa')->timezone('Africa/Addis_Ababa');
+        } else {
+            $evalTime = \Carbon\Carbon::now('Africa/Addis_Ababa');
+        }
+
+        $isLate = $evalTime->gt($deadlineCarbon);
+        $ethTimeStr = format_time_with_ethiopian_lt($deadlineTime);
+
+        return [
+            'planned_month' => $plannedMonth,
+            'planned_year' => $plannedYear,
+            'deadline_period' => $deadlinePeriod,
             'deadline_month' => $deadlineMonthName,
             'deadline_year' => $deadlineYearStr,
             'deadline_day' => $deadlineDay,
@@ -514,11 +601,11 @@ if (!function_exists('get_weekly_cycle_deadline')) {
      * @param mixed $submittedAt Optional datetime/timestamp to evaluate timing status against
      * @return array
      */
-    function get_weekly_cycle_deadline(string $year, string $month, int $perfWeek, $submittedAt = null): array
+    function get_weekly_cycle_deadline(string $year, string $month, int $perfWeek, $submittedAt = null, ?string $overrideDay = null, ?string $overrideTime = null): array
     {
         $planWeek = min(5, $perfWeek + 1);
-        $deadlineDayName = kaldis_setting('weekly_deadline_day', 'Monday');
-        $deadlineTime = kaldis_setting('weekly_deadline_time', '12:30');
+        $deadlineDayName = $overrideDay ?: kaldis_setting('weekly_deadline_day', 'Monday');
+        $deadlineTime = $overrideTime ?: kaldis_setting('weekly_deadline_time', '12:30');
         $timeParts = explode(':', $deadlineTime);
         $hour = (int)($timeParts[0] ?? 12);
         $min = (int)($timeParts[1] ?? 30);
@@ -631,11 +718,14 @@ if (!function_exists('get_weekly_plan_deadline')) {
      */
     function get_weekly_plan_deadline(string $year, string $month, int $planWeek, $submittedAt = null): array
     {
+        $planDayName = kaldis_setting('weekly_plan_deadline_day', kaldis_setting('weekly_deadline_day', 'Monday'));
+        $planTime = kaldis_setting('weekly_plan_deadline_time', kaldis_setting('weekly_deadline_time', '12:30'));
+
         if ($planWeek >= 2) {
-            return get_weekly_cycle_deadline($year, $month, $planWeek - 1, $submittedAt);
+            return get_weekly_cycle_deadline($year, $month, $planWeek - 1, $submittedAt, $planDayName, $planTime);
         }
 
-        $cycleOne = get_weekly_cycle_deadline($year, $month, 1, $submittedAt);
+        $cycleOne = get_weekly_cycle_deadline($year, $month, 1, $submittedAt, $planDayName, $planTime);
         $deadlineCarbon = $cycleOne['deadline_carbon']->copy()->subDays(7);
 
         if ($submittedAt instanceof \DateTimeInterface) {
@@ -647,8 +737,8 @@ if (!function_exists('get_weekly_plan_deadline')) {
         }
 
         $isLate = $evalTime->gt($deadlineCarbon);
-        $deadlineDayName = kaldis_setting('weekly_deadline_day', 'Monday');
-        $deadlineTime = kaldis_setting('weekly_deadline_time', '12:30');
+        $deadlineDayName = $planDayName;
+        $deadlineTime = $planTime;
         $ethTimeStr = format_time_with_ethiopian_lt($deadlineTime);
 
         [$ey, $em, $ed] = gregorian_to_ethiopian_date(
@@ -990,8 +1080,9 @@ if (!function_exists('get_last_week_performance_data')) {
             $prevMonth = $months[$prevMonthIndex];
             $prevYear = "{$prevYearNum} E.C.";
 
-            // Always pair Week 1 of a new month with Week 5 of the previous month
-            $prevWeek = 5;
+            // Pair Week 1 of a new month with configured prior-month week (default: Week 5)
+            $configuredPrevWeek = (int)kaldis_setting('weekly_prev_month_last_week', 5);
+            $prevWeek = in_array($configuredPrevWeek, [4, 5], true) ? $configuredPrevWeek : 5;
         }
 
         // Query WeeklyReport first

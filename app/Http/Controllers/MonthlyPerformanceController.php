@@ -153,6 +153,10 @@ class MonthlyPerformanceController extends Controller
             });
         }
 
+        $deadlineInfo = function_exists('get_monthly_performance_deadline_info')
+            ? get_monthly_performance_deadline_info($selectedMonth, $selectedYear)
+            : null;
+
         return view('monthly.performance', compact(
             'department',
             'plans',
@@ -168,7 +172,8 @@ class MonthlyPerformanceController extends Controller
             'allDepartments',
             'deptSummaries',
             'selectedYear',
-            'selectedMonth'
+            'selectedMonth',
+            'deadlineInfo'
         ));
     }
 
@@ -409,6 +414,10 @@ class MonthlyPerformanceController extends Controller
         $completionRate = $this->calculateRate($plans);
 
         $now = Carbon::now('Africa/Addis_Ababa');
+        $deadlineInfo = function_exists('get_monthly_performance_deadline_info')
+            ? get_monthly_performance_deadline_info($validated['month'], $validated['year'], $now)
+            : ['compliance' => 'ON_TIME'];
+
         $existingReport = MonthlyReport::where('department_id', $deptId)
             ->where('year', $validated['year'])
             ->where('month', $validated['month'])
@@ -416,7 +425,7 @@ class MonthlyPerformanceController extends Controller
 
         $subStatus = ($existingReport && ($existingReport->delay_status === 'APPROVED' || $existingReport->submission_status === 'DELAY_APPROVED'))
             ? 'DELAY_APPROVED'
-            : 'ON_TIME';
+            : ($deadlineInfo['compliance'] ?? 'ON_TIME');
 
         $report = MonthlyReport::updateOrCreate([
             'department_id' => $deptId,
@@ -452,9 +461,14 @@ class MonthlyPerformanceController extends Controller
             'month' => $validated['month'],
         ]);
 
+        $statusBadge = ($subStatus === 'DELAY_APPROVED')
+            ? '🟢 DELAY APPROVED'
+            : (($subStatus === 'ON_TIME') ? '🟢 ON-TIME' : '🟡 LATE');
+
         $notifTitle = "📊 Monthly Performance Report: {$deptCode} ({$validated['month']})";
         $notifMessage = "<b>{$deptName}</b> has officially submitted their <b>Monthly Performance Report</b> for <b>{$validated['month']} {$validated['year']}</b>.\n\n"
             . "📈 <b>MONTHLY PERFORMANCE EXECUTION</b>\n"
+            . "• <b>Timing Status:</b> <b>{$statusBadge}</b>\n"
             . "• <b>Completion Rate:</b> <b>{$completionRate}%</b>\n"
             . "• <b>Deliverables:</b> <b>{$donePlans} DONE</b>"
             . ($partialPlans > 0 ? " &bull; <b>{$partialPlans} PARTIAL</b>" : "")

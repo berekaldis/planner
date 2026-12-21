@@ -112,9 +112,7 @@
                             </td>
                             <td class="text-center">
                                 @if($dsRep && $dsRep->status === 'SUBMITTED')
-                                    <span class="badge bg-success-subtle text-success border border-success-subtle">
-                                        <i class="fas fa-check-circle me-1"></i> Submitted
-                                    </span>
+                                    {!! format_submission_status_badge($dsRep->submission_status ?: 'SUBMITTED', $dsRep->delay_status, $dsRep->delay_reason) !!}
                                     @if(!empty($dsRep->approval_status) && $dsRep->approval_status !== 'PENDING')
                                         <div class="mt-1">
                                             <span class="badge {{ $dsRep->approval_status === 'APPROVED' ? 'bg-success' : 'bg-warning text-dark' }}" style="font-size: 0.65rem;">
@@ -160,7 +158,7 @@
                 <div class="d-flex align-items-center gap-2 mb-1">
                     <i class="fas fa-check-circle fs-5"></i>
                     <strong>Monthly Performance Report Submitted to GM</strong>
-                    <span class="badge bg-success">SUBMITTED</span>
+                    {!! format_submission_status_badge($report->submission_status ?: 'SUBMITTED', $report->delay_status, $report->delay_reason) !!}
                     @if(!empty($report->approval_status))
                         <span class="badge {{ $report->approval_status === 'APPROVED' ? 'bg-dark' : ($report->approval_status === 'REVISION_REQUESTED' ? 'bg-warning text-dark' : 'bg-secondary') }}">
                             GM: {{ str_replace('_', ' ', $report->approval_status) }}
@@ -190,6 +188,11 @@
                     <i class="fas fa-file-signature fs-5 text-dark"></i>
                     <strong class="text-dark">Monthly Performance Report — Draft</strong>
                     <span class="badge bg-secondary">NOT YET SUBMITTED TO GM</span>
+                    @if(!empty($deadlineInfo['deadline_formatted']))
+                        <span class="badge {{ !empty($deadlineInfo['is_late']) ? 'bg-warning text-dark' : 'bg-success-subtle text-success border border-success-subtle' }}">
+                            <i class="far fa-clock me-1"></i> Due {{ $deadlineInfo['deadline_formatted'] }} ({{ !empty($deadlineInfo['is_late']) ? 'Late' : 'On-Time' }})
+                        </span>
+                    @endif
                 </div>
                 <div class="small text-muted">
                     Evaluate each monthly plan deliverable as DONE or NOT DONE below, then click <strong>Submit Report to GM</strong> so management can review and confirm performance.
@@ -605,6 +608,12 @@
                         <div class="alert alert-light border small mb-3">
                             <strong>Period:</strong> {{ $selectedMonth }} {{ $selectedYear }}<br>
                             <strong>Result:</strong> {{ $donePlans }} Done, {{ $partialPlans }} Partial, {{ $notDonePlans }} Not Done (<strong>{{ $completionRate }}%</strong>)
+                            @if(!empty($deadlineInfo['deadline_formatted']))
+                                <br><strong>Deadline:</strong> {{ $deadlineInfo['deadline_formatted'] }}
+                                <span class="badge {{ !empty($deadlineInfo['is_late']) ? 'bg-warning text-dark' : 'bg-success' }} ms-1">
+                                    {{ !empty($deadlineInfo['is_late']) ? 'Late' : 'On-Time' }}
+                                </span>
+                            @endif
                         </div>
                         <div class="mb-3">
                             <label class="form-label small fw-semibold text-secondary">Monthly Performance Summary Note</label>
