@@ -33,6 +33,11 @@
             </button>
         </li>
         <li class="nav-item" role="presentation">
+            <button class="nav-link fw-semibold" id="tab-weeks-btn" data-bs-toggle="pill" data-bs-target="#tab-weeks" type="button" role="tab">
+                <i class="fas fa-calendar-week me-1.5 text-primary"></i> Monthly 5-Week Schedule
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
             <button class="nav-link fw-semibold" id="tab-reminders-btn" data-bs-toggle="pill" data-bs-target="#tab-reminders" type="button" role="tab">
                 <i class="fab fa-telegram me-1.5 text-info"></i> Telegram Reminders Schedule
             </button>
@@ -441,6 +446,291 @@
         </div>
 
         <!-- ══════════════════════════════════════════════════════════════
+             TAB 2: MONTHLY 5-WEEK SCHEDULE (1 MONTH = 5 WEEKS)
+        ══════════════════════════════════════════════════════════════ -->
+        <div class="tab-pane fade" id="tab-weeks" role="tabpanel">
+            @php
+                $weekMonthsList = get_ethiopian_months();
+                $allEthMonthsWithPagume = array_merge($weekMonthsList, ['Pagumen']);
+                $activeEthMonthNow = get_current_planning_month();
+                $weekYearNum = (int)preg_replace('/[^0-9]/', '', $selectedWeekYear) ?: 2019;
+                $inferYr = function (string $baseM, string $targetM) use ($weekYearNum, $allEthMonthsWithPagume): int {
+                    $bIdx = array_search($baseM, $allEthMonthsWithPagume, true);
+                    $tIdx = array_search($targetM, $allEthMonthsWithPagume, true);
+                    if ($bIdx !== false && $tIdx !== false) {
+                        if ($bIdx <= 1 && $tIdx >= 10) return $weekYearNum - 1;
+                        if ($bIdx >= 10 && $tIdx <= 1) return $weekYearNum + 1;
+                    }
+                    return $weekYearNum;
+                };
+            @endphp
+
+            <!-- Quick Setup & Auto-Generate Card -->
+            <div class="card border-0 shadow-sm mb-4" style="border-radius: 12px;">
+                <div class="card-body p-4">
+                    <div class="d-flex flex-column flex-lg-row justify-content-between align-items-start align-items-lg-center gap-3 mb-3 pb-3 border-bottom">
+                        <div>
+                            <div class="d-flex align-items-center gap-2 mb-1">
+                                <h5 class="fw-bold text-dark mb-0">
+                                    <i class="fas fa-calendar-week text-primary me-2"></i> Define All Months' 5 Weeks ({{ $selectedWeekYear }})
+                                </h5>
+                                @if($hasCustomMonthWeeks)
+                                    <span class="badge bg-success-subtle text-success border border-success-subtle">
+                                        <i class="fas fa-check-circle me-1"></i> Custom Schedule Active
+                                    </span>
+                                @else
+                                    <span class="badge bg-secondary-subtle text-secondary border">
+                                        Using Preview (Click Save or Auto-Fill to Activate)
+                                    </span>
+                                @endif
+                            </div>
+                            <p class="text-muted small mb-0">
+                                Every planning month has <strong>5 Weeks (Week 1 to Week 5)</strong>. Define each week's Start/End dates and Plan &amp; Performance submission deadlines, or use a 1-click Auto-Fill below.
+                            </p>
+                        </div>
+                        <form method="GET" action="{{ route('admin.settings') }}#weeks" class="d-flex align-items-center gap-2">
+                            <label class="small fw-semibold text-secondary text-nowrap">Planning Year:</label>
+                            <select name="weeks_year" class="form-select form-select-sm" onchange="window.location='{{ route('admin.settings') }}?weeks_year=' + encodeURIComponent(this.value) + '#weeks'">
+                                @foreach(get_planning_years() as $yOpt)
+                                    <option value="{{ $yOpt }}" {{ $selectedWeekYear === $yOpt ? 'selected' : '' }}>{{ $yOpt }}</option>
+                                @endforeach
+                            </select>
+                        </form>
+                    </div>
+
+                    <div class="row g-3 align-items-end">
+                        <!-- 1-Click 6-Day Split Preset -->
+                        <div class="col-lg-4">
+                            <form method="POST" action="{{ route('admin.settings.update') }}#weeks" class="p-3 bg-light rounded-3 border h-100">
+                                @csrf
+                                <input type="hidden" name="weeks_year" value="{{ $selectedWeekYear }}">
+                                <input type="hidden" name="preset_mode" value="six_day_split">
+                                <div class="fw-bold small text-dark mb-1">
+                                    <i class="fas fa-bolt text-warning me-1"></i> Option 1: Fixed 6-Day Month Split
+                                </div>
+                                <div class="text-muted small mb-2" style="font-size: 0.76rem;">
+                                    W1 (1–6), W2 (7–12), W3 (13–18), W4 (19–24), W5 (25–30) inside every month with Monday cutoffs.
+                                </div>
+                                <button type="submit" name="generate_month_weeks_preset" value="1" class="btn btn-sm btn-warning text-dark fw-semibold w-100">
+                                    <i class="fas fa-magic me-1"></i> Auto-Fill 6-Day Split &amp; Save
+                                </button>
+                            </form>
+                        </div>
+
+                        <!-- 1-Click Sequential 5-Monday Cycle Preset -->
+                        <div class="col-lg-6">
+                            <form method="POST" action="{{ route('admin.settings.update') }}#weeks" class="p-3 bg-primary bg-opacity-10 rounded-3 border border-primary-subtle h-100">
+                                @csrf
+                                <input type="hidden" name="weeks_year" value="{{ $selectedWeekYear }}">
+                                <input type="hidden" name="preset_mode" value="monday_cycle">
+                                <div class="fw-bold small text-dark mb-1">
+                                    <i class="fas fa-calendar-check text-primary me-1"></i> Option 2: Sequential 5-Monday Cycles (No Collisions)
+                                </div>
+                                <div class="text-muted small mb-2" style="font-size: 0.76rem;">
+                                    Pick Week 1 Monday of Meskerem; auto-generates 5 continuous Monday cycles per month across all 12 months.
+                                </div>
+                                <div class="row g-2 align-items-center">
+                                    <div class="col-4">
+                                        <select name="preset_start_month" class="form-select form-select-sm">
+                                            @foreach($weekMonthsList as $mOpt)
+                                                <option value="{{ $mOpt }}" {{ $mOpt === 'Meskerem' ? 'selected' : '' }}>{{ $mOpt }}</option>
+                                            @endforeach
+                                        </select>
+                                    </div>
+                                    <div class="col-3">
+                                        <select name="preset_start_day" class="form-select form-select-sm">
+                                            @for($dOpt = 1; $dOpt <= 30; $dOpt++)
+                                                <option value="{{ $dOpt }}" {{ $dOpt === 4 ? 'selected' : '' }}>Day {{ $dOpt }}</option>
+                                            @endfor
+                                        </select>
+                                    </div>
+                                    <div class="col-5">
+                                        <button type="submit" name="generate_month_weeks_preset" value="1" class="btn btn-sm btn-primary fw-semibold w-100">
+                                            <i class="fas fa-wand-magic-sparkles me-1"></i> Generate &amp; Save
+                                        </button>
+                                    </div>
+                                </div>
+                            </form>
+                        </div>
+
+                        <!-- Reset Button -->
+                        <div class="col-lg-2">
+                            <form method="POST" action="{{ route('admin.settings.update') }}#weeks" class="p-3 bg-light rounded-3 border h-100 d-flex flex-column justify-content-between" onsubmit="return confirm('Clear custom 5-week schedule for {{ $selectedWeekYear }}?');">
+                                @csrf
+                                <input type="hidden" name="weeks_year" value="{{ $selectedWeekYear }}">
+                                <div class="text-muted small mb-2" style="font-size: 0.74rem;">
+                                    Restore default date rules for {{ $selectedWeekYear }}.
+                                </div>
+                                <button type="submit" name="reset_month_weeks" value="1" class="btn btn-sm btn-outline-danger w-100" {{ !$hasCustomMonthWeeks ? 'disabled' : '' }}>
+                                    <i class="fas fa-undo me-1"></i> Reset
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Per-Month 5-Week Editor Form -->
+            <form method="POST" action="{{ route('admin.settings.update') }}#weeks">
+                @csrf
+                <input type="hidden" name="weeks_year" value="{{ $selectedWeekYear }}">
+
+                <div class="card border-0 shadow-sm mb-4" style="border-radius: 12px; overflow: hidden;">
+                    <div class="card-header bg-white border-bottom pt-3 px-4 pb-2">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                            <span class="fw-bold small text-uppercase text-secondary">
+                                <i class="fas fa-edit text-warning me-1"></i> Customize Any Month's 5 Weeks
+                            </span>
+                            <button type="submit" name="save_month_weeks" value="1" class="btn btn-sm btn-kaldis fw-bold px-3">
+                                <i class="fas fa-save me-1"></i> Save All 12 Months ({{ $selectedWeekYear }})
+                            </button>
+                        </div>
+
+                        <ul class="nav nav-tabs card-header-tabs flex-wrap" id="monthWeeksSubTab" role="tablist">
+                            @foreach($weekMonthsList as $mName)
+                                <li class="nav-item" role="presentation">
+                                    <button class="nav-link py-1.5 px-2.5 small fw-semibold {{ $mName === $activeEthMonthNow ? 'active' : '' }}"
+                                            id="mw-tab-{{ $mName }}"
+                                            data-bs-toggle="tab"
+                                            data-bs-target="#mw-pane-{{ $mName }}"
+                                            type="button" role="tab">
+                                        {{ $mName }}
+                                    </button>
+                                </li>
+                            @endforeach
+                        </ul>
+                    </div>
+
+                    <div class="card-body p-0">
+                        <div class="tab-content" id="monthWeeksSubTabContent">
+                            @foreach($weekMonthsList as $mName)
+                                @php $mWeeks = $yearMonthWeeks[$mName] ?? []; @endphp
+                                <div class="tab-pane fade {{ $mName === $activeEthMonthNow ? 'show active' : '' }}" id="mw-pane-{{ $mName }}" role="tabpanel">
+                                    <div class="table-responsive">
+                                        <table class="table table-hover align-middle mb-0" style="font-size: 0.84rem;">
+                                            <thead class="table-light text-uppercase" style="font-size: 0.72rem;">
+                                                <tr>
+                                                    <th style="width: 90px; padding-left: 1.25rem;">Week</th>
+                                                    <th style="min-width: 195px;">Week Start Date</th>
+                                                    <th style="min-width: 195px;">Week End Date</th>
+                                                    <th style="min-width: 260px;">Plan Submission Deadline</th>
+                                                    <th style="min-width: 260px; padding-right: 1.25rem;">Performance Submission Deadline</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                @for($w = 1; $w <= 5; $w++)
+                                                    @php
+                                                        $row = $mWeeks[(string)$w] ?? $mWeeks[$w] ?? [];
+                                                        $sM = $row['start_month'] ?? $mName;
+                                                        $sD = (int)($row['start_day'] ?? (($w - 1) * 6 + 1));
+                                                        $eM = $row['end_month'] ?? $mName;
+                                                        $eD = (int)($row['end_day'] ?? ($w * 6));
+                                                        $pM = $row['plan_due_month'] ?? $sM;
+                                                        $pD = (int)($row['plan_due_day'] ?? $sD);
+                                                        $pT = $row['plan_due_time'] ?? '12:30';
+                                                        $rM = $row['perf_due_month'] ?? $eM;
+                                                        $rD = (int)($row['perf_due_day'] ?? $eD);
+                                                        $rT = $row['perf_due_time'] ?? '12:30';
+
+                                                        $sLabel = $ethDateMap[$inferYr($mName, $sM) . "_{$sM}_{$sD}"] ?? '';
+                                                        $eLabel = $ethDateMap[$inferYr($mName, $eM) . "_{$eM}_{$eD}"] ?? '';
+                                                        $pLabel = $ethDateMap[$inferYr($mName, $pM) . "_{$pM}_{$pD}"] ?? '';
+                                                        $rLabel = $ethDateMap[$inferYr($mName, $rM) . "_{$rM}_{$rD}"] ?? '';
+                                                    @endphp
+                                                    <tr>
+                                                        <td style="padding-left: 1.25rem;">
+                                                            <span class="badge bg-dark px-2.5 py-1.5">Week {{ $w }}</span>
+                                                        </td>
+                                                        <!-- Start Date -->
+                                                        <td>
+                                                            <div class="input-group input-group-sm">
+                                                                <select name="month_weeks[{{ $mName }}][{{ $w }}][start_month]" class="form-select mw-date-part" data-base="{{ $mName }}" data-target="lbl_s_{{ $mName }}_{{ $w }}">
+                                                                    @foreach($allEthMonthsWithPagume as $optM)
+                                                                        <option value="{{ $optM }}" {{ $sM === $optM ? 'selected' : '' }}>{{ $optM }}</option>
+                                                                    @endforeach
+                                                                </select>
+                                                                <select name="month_weeks[{{ $mName }}][{{ $w }}][start_day]" class="form-select mw-date-part" style="max-width: 72px;" data-base="{{ $mName }}" data-target="lbl_s_{{ $mName }}_{{ $w }}">
+                                                                    @for($optD = 1; $optD <= 30; $optD++)
+                                                                        <option value="{{ $optD }}" {{ $sD === $optD ? 'selected' : '' }}>{{ $optD }}</option>
+                                                                    @endfor
+                                                                </select>
+                                                            </div>
+                                                            <small class="text-muted d-block mt-1" id="lbl_s_{{ $mName }}_{{ $w }}" style="font-size: 0.72rem;">{{ $sLabel }}</small>
+                                                        </td>
+                                                        <!-- End Date -->
+                                                        <td>
+                                                            <div class="input-group input-group-sm">
+                                                                <select name="month_weeks[{{ $mName }}][{{ $w }}][end_month]" class="form-select mw-date-part" data-base="{{ $mName }}" data-target="lbl_e_{{ $mName }}_{{ $w }}">
+                                                                    @foreach($allEthMonthsWithPagume as $optM)
+                                                                        <option value="{{ $optM }}" {{ $eM === $optM ? 'selected' : '' }}>{{ $optM }}</option>
+                                                                    @endforeach
+                                                                </select>
+                                                                <select name="month_weeks[{{ $mName }}][{{ $w }}][end_day]" class="form-select mw-date-part" style="max-width: 72px;" data-base="{{ $mName }}" data-target="lbl_e_{{ $mName }}_{{ $w }}">
+                                                                    @for($optD = 1; $optD <= 30; $optD++)
+                                                                        <option value="{{ $optD }}" {{ $eD === $optD ? 'selected' : '' }}>{{ $optD }}</option>
+                                                                    @endfor
+                                                                </select>
+                                                            </div>
+                                                            <small class="text-muted d-block mt-1" id="lbl_e_{{ $mName }}_{{ $w }}" style="font-size: 0.72rem;">{{ $eLabel }}</small>
+                                                        </td>
+                                                        <!-- Plan Due -->
+                                                        <td>
+                                                            <div class="input-group input-group-sm">
+                                                                <select name="month_weeks[{{ $mName }}][{{ $w }}][plan_due_month]" class="form-select mw-date-part" data-base="{{ $mName }}" data-target="lbl_p_{{ $mName }}_{{ $w }}">
+                                                                    @foreach($allEthMonthsWithPagume as $optM)
+                                                                        <option value="{{ $optM }}" {{ $pM === $optM ? 'selected' : '' }}>{{ $optM }}</option>
+                                                                    @endforeach
+                                                                </select>
+                                                                <select name="month_weeks[{{ $mName }}][{{ $w }}][plan_due_day]" class="form-select mw-date-part" style="max-width: 68px;" data-base="{{ $mName }}" data-target="lbl_p_{{ $mName }}_{{ $w }}">
+                                                                    @for($optD = 1; $optD <= 30; $optD++)
+                                                                        <option value="{{ $optD }}" {{ $pD === $optD ? 'selected' : '' }}>{{ $optD }}</option>
+                                                                    @endfor
+                                                                </select>
+                                                                <input type="time" name="month_weeks[{{ $mName }}][{{ $w }}][plan_due_time]" class="form-control mw-time-part" value="{{ $pT }}" style="max-width: 102px;">
+                                                            </div>
+                                                            <small class="text-primary fw-semibold d-block mt-1" id="lbl_p_{{ $mName }}_{{ $w }}" style="font-size: 0.72rem;">{{ $pLabel }}</small>
+                                                        </td>
+                                                        <!-- Perf Due -->
+                                                        <td style="padding-right: 1.25rem;">
+                                                            <div class="input-group input-group-sm">
+                                                                <select name="month_weeks[{{ $mName }}][{{ $w }}][perf_due_month]" class="form-select mw-date-part" data-base="{{ $mName }}" data-target="lbl_r_{{ $mName }}_{{ $w }}">
+                                                                    @foreach($allEthMonthsWithPagume as $optM)
+                                                                        <option value="{{ $optM }}" {{ $rM === $optM ? 'selected' : '' }}>{{ $optM }}</option>
+                                                                    @endforeach
+                                                                </select>
+                                                                <select name="month_weeks[{{ $mName }}][{{ $w }}][perf_due_day]" class="form-select mw-date-part" style="max-width: 68px;" data-base="{{ $mName }}" data-target="lbl_r_{{ $mName }}_{{ $w }}">
+                                                                    @for($optD = 1; $optD <= 30; $optD++)
+                                                                        <option value="{{ $optD }}" {{ $rD === $optD ? 'selected' : '' }}>{{ $optD }}</option>
+                                                                    @endfor
+                                                                </select>
+                                                                <input type="time" name="month_weeks[{{ $mName }}][{{ $w }}][perf_due_time]" class="form-control mw-time-part" value="{{ $rT }}" style="max-width: 102px;">
+                                                            </div>
+                                                            <small class="text-success fw-semibold d-block mt-1" id="lbl_r_{{ $mName }}_{{ $w }}" style="font-size: 0.72rem;">{{ $rLabel }}</small>
+                                                        </td>
+                                                    </tr>
+                                                @endfor
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+                    </div>
+
+                    <div class="card-footer bg-light py-3 px-4 d-flex flex-column flex-md-row justify-content-between align-items-center gap-2">
+                        <div class="small text-muted">
+                            <i class="fas fa-info-circle text-primary me-1"></i>
+                            Week 1 Plan requires previous month Week 5 Performance. Week 2–5 Plans pair with Week 1–4 Performance.
+                        </div>
+                        <button type="submit" name="save_month_weeks" value="1" class="btn btn-kaldis px-4 fw-bold shadow-sm">
+                            <i class="fas fa-save me-1.5"></i> Save All 12 Months ({{ $selectedWeekYear }})
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+
+        <!-- ══════════════════════════════════════════════════════════════
              TAB 2: TELEGRAM REMINDERS SCHEDULE
         ══════════════════════════════════════════════════════════════ -->
         <div class="tab-pane fade" id="tab-reminders" role="tabpanel">
@@ -781,15 +1071,50 @@
         }
     }
 
+    const ethDateMap = @json($ethDateMap ?? []);
+    const baseEthYearNum = {{ (int)preg_replace('/[^0-9]/', '', $selectedWeekYear ?? '2019 E.C.') ?: 2019 }};
+    const ethMonthsOrder = ['Meskerem','Tikimt','Hidar','Tahsas','Tir','Yakatit','Megabit','Miazia','Ginbot','Sene','Hamle','Nehase','Pagumen'];
+
+    function inferEthYear(baseM, targetM) {
+        const bIdx = ethMonthsOrder.indexOf(baseM);
+        const tIdx = ethMonthsOrder.indexOf(targetM);
+        if (bIdx >= 0 && tIdx >= 0) {
+            if (bIdx <= 1 && tIdx >= 10) return baseEthYearNum - 1;
+            if (bIdx >= 10 && tIdx <= 1) return baseEthYearNum + 1;
+        }
+        return baseEthYearNum;
+    }
+
     document.addEventListener('DOMContentLoaded', function() {
         const hash = (window.location.hash || '').replace('#', '');
-        if (hash === 'reminders') {
+        if (hash === 'weeks') {
+            const btn = document.getElementById('tab-weeks-btn');
+            if (btn) new bootstrap.Tab(btn).show();
+        } else if (hash === 'reminders') {
             const btn = document.getElementById('tab-reminders-btn');
             if (btn) new bootstrap.Tab(btn).show();
         } else if (hash === 'permissions') {
             const btn = document.getElementById('tab-permissions-btn');
             if (btn) new bootstrap.Tab(btn).show();
         }
+
+        document.querySelectorAll('.mw-date-part').forEach(function (el) {
+            el.addEventListener('change', function () {
+                const group = el.closest('.input-group');
+                if (!group) return;
+                const selects = group.querySelectorAll('select');
+                if (selects.length < 2) return;
+                const mVal = selects[0].value;
+                const dVal = selects[1].value;
+                const baseM = el.getAttribute('data-base') || mVal;
+                const yr = inferEthYear(baseM, mVal);
+                const key = `${yr}_${mVal}_${dVal}`;
+                const lbl = document.getElementById(el.getAttribute('data-target'));
+                if (lbl) {
+                    lbl.textContent = ethDateMap[key] || '';
+                }
+            });
+        });
     });
 </script>
 @endsection

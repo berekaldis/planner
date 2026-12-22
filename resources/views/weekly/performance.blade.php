@@ -7,7 +7,12 @@
 <div class="d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-2 mb-4">
     <div>
         <h4 class="fw-bold text-dark mb-1">Weekly Performance Execution</h4>
-        <p class="text-muted small mb-0">{{ $department ? $department->department_name : 'Select a Department' }} &bull; Week {{ $selectedWeek }} ({{ $selectedMonth }} {{ $selectedYear }})</p>
+        <p class="text-muted small mb-0">
+            {{ $department ? $department->department_name : 'Select a Department' }} &bull; Week {{ $selectedWeek }} ({{ $selectedMonth }} {{ $selectedYear }})
+            @if(!empty($cycleDeadline['week_range']))
+                &bull; <span class="text-primary fw-semibold">{{ $cycleDeadline['week_range'] }}</span>
+            @endif
+        </p>
     </div>
     @if($department)
         <div class="d-flex flex-wrap gap-2">
@@ -527,7 +532,7 @@
     </div>
 </div>
 
-<!-- Unified Submission Workflow Note (Replacing standalone performance submit button) -->
+<!-- Unified Submission Workflow & Direct Report Submission -->
 <div class="card border-0 shadow-sm mb-4 bg-light">
     <div class="card-body p-3 d-flex align-items-center justify-content-between flex-wrap gap-2">
         <div class="d-flex align-items-center gap-3">
@@ -535,19 +540,86 @@
                 <i class="fas fa-check-double fa-lg"></i>
             </div>
             <div>
-                <strong class="text-dark">Unified Cycle Submission Workflow</strong>
-                <p class="small text-muted mb-0">Performance evaluations are officially submitted to General Management automatically when the <strong>Weekly Task Schedule</strong> is submitted.</p>
+                <strong class="text-dark">Weekly Performance Submission</strong>
+                <p class="small text-muted mb-0">
+                    Evaluate all tasks as DONE or NOT DONE, then submit directly to General Management or automatically alongside the next week's plan.
+                    @if(!empty($cycleDeadline['eth_full_str']))
+                        <span class="ms-1">(Due: <strong>{{ $cycleDeadline['eth_full_str'] }}</strong>)</span>
+                    @endif
+                </p>
             </div>
         </div>
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
+            @if(!auth()->user()->isGM() && empty($isDraftHiddenForGm))
+                <button type="button" class="btn btn-sm {{ ($submission && in_array($submission->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'DELAY_APPROVED'])) ? 'btn-outline-success' : 'btn-success' }} fw-semibold"
+                        data-bs-toggle="modal" data-bs-target="#submitWeeklyPerfReportModal"
+                        {{ ($totalTasks === 0 || $unratedTasks > 0) ? 'disabled' : '' }}
+                        title="{{ $unratedTasks > 0 ? 'Evaluate all pending tasks first' : '' }}">
+                    <i class="fas fa-paper-plane me-1"></i>
+                    {{ ($submission && in_array($submission->status, ['ON_TIME', 'LATE', 'SUBMITTED', 'DELAY_APPROVED'])) ? 'Re-Submit Performance' : "Submit Week {$selectedWeek} Performance" }}
+                </button>
+            @endif
             <a href="{{ route('weekly.plans', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $selectedWeek]) }}" class="btn btn-sm btn-kaldis">
                 <i class="fas fa-tasks me-1"></i> Week {{ $selectedWeek }} Plan
             </a>
-            @if($nextWeek <= 5)
-                <a href="{{ route('weekly.plans', ['department_id' => $department->id, 'year' => $selectedYear, 'month' => $selectedMonth, 'week' => $nextWeek]) }}" class="btn btn-sm btn-outline-secondary">
-                    <i class="fas fa-arrow-right me-1"></i> Week {{ $nextWeek }} Plan
-                </a>
-            @endif
+            @php
+                $npYear = $nextPeriod['year'] ?? $selectedYear;
+                $npMonth = $nextPeriod['month'] ?? $selectedMonth;
+                $npWeek = $nextPeriod['week'] ?? $nextWeek;
+            @endphp
+            <a href="{{ route('weekly.plans', ['department_id' => $department->id, 'year' => $npYear, 'month' => $npMonth, 'week' => $npWeek]) }}" class="btn btn-sm btn-outline-secondary">
+                <i class="fas fa-arrow-right me-1"></i> {{ $npMonth !== $selectedMonth ? "{$npMonth} " : '' }}Week {{ $npWeek }} Plan
+            </a>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Submit Weekly Performance Report Directly -->
+<div class="modal fade" id="submitWeeklyPerfReportModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content border-0 shadow">
+            <form method="POST" action="{{ route('weekly.report.submit') }}">
+                @csrf
+                <input type="hidden" name="department_id" value="{{ $department->id }}">
+                <input type="hidden" name="year" value="{{ $selectedYear }}">
+                <input type="hidden" name="month" value="{{ $selectedMonth }}">
+                <input type="hidden" name="week_number" value="{{ $selectedWeek }}">
+
+                <div class="modal-header bg-light">
+                    <h5 class="modal-title fw-bold text-dark fs-6">
+                        <i class="fas fa-paper-plane text-success me-2"></i> Submit Week {{ $selectedWeek }} Performance Report to GM
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="alert alert-light border small mb-3">
+                        <strong>Period:</strong> Week {{ $selectedWeek }} &bull; {{ $selectedMonth }} {{ $selectedYear }}<br>
+                        <strong>Result:</strong> {{ $doneTasks }} Done, {{ $notDoneTasks }} Not Done ({{ $completionRate }}%)
+                        @if(!empty($cycleDeadline['eth_full_str']))
+                            <br><strong>Deadline:</strong> {{ $cycleDeadline['eth_full_str'] }}
+                            <span class="badge {{ !empty($cycleDeadline['is_late']) ? 'bg-warning text-dark' : 'bg-success' }} ms-1">
+                                {{ !empty($cycleDeadline['is_late']) ? 'Late' : 'On-Time' }}
+                            </span>
+                        @endif
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold text-secondary">Summary Notes / Remarks (Optional)</label>
+                        <textarea name="notes" class="form-control" rows="2" placeholder="Overall weekly performance summary for General Management..."></textarea>
+                    </div>
+                    @if(!empty($cycleDeadline['is_late']))
+                        <div class="mb-0">
+                            <label class="form-label small fw-semibold text-secondary">Delay Reason (Optional)</label>
+                            <textarea name="delay_reason" class="form-control" rows="2" placeholder="Operational reason for late submission...">{{ $submission->delay_reason ?? '' }}</textarea>
+                        </div>
+                    @endif
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-sm btn-success fw-semibold">
+                        <i class="fas fa-paper-plane me-1"></i> Confirm &amp; Submit to GM
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 </div>

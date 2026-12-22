@@ -36,9 +36,25 @@ class DeadlineCheckCommand extends Command
         $month = $this->option('month') ?: kaldis_setting('current_planning_month', config('kaldis.current_planning_month', 'Meskerem'));
         
         // If week option is passed, evaluate that performance week.
-        // Otherwise, in the weekly cycle, on Monday of Week W, the report due is for Week W - 1 (or 1 if W=1).
-        $week = (int)($this->option('week') ?: ($currentEthWeek > 1 ? $currentEthWeek - 1 : 1));
-        $planWeek = min(5, $week + 1);
+        // Otherwise, in the weekly cycle, on Monday of Week W, the report due is for Week W - 1 (or previous month Week 5 if W=1).
+        if ($this->option('week')) {
+            $week = (int)$this->option('week');
+            $perfYear = $year;
+            $perfMonth = $month;
+        } else {
+            $prevPeriod = function_exists('get_previous_planning_week')
+                ? get_previous_planning_week($year, $month, $currentEthWeek)
+                : ['year' => $year, 'month' => $month, 'week' => ($currentEthWeek > 1 ? $currentEthWeek - 1 : 1)];
+            $perfYear = $prevPeriod['year'];
+            $perfMonth = $prevPeriod['month'];
+            $week = $prevPeriod['week'];
+        }
+        $year = $perfYear;
+        $month = $perfMonth;
+        $nextPeriod = function_exists('get_next_planning_week')
+            ? get_next_planning_week($year, $month, $week)
+            : ['year' => $year, 'month' => $month, 'week' => min(5, $week + 1)];
+        $planWeek = $nextPeriod['week'];
         $target = strtolower((string)($this->option('target') ?: 'all'));
         $force = (bool)$this->option('force');
 
@@ -70,8 +86,8 @@ class DeadlineCheckCommand extends Command
             ->get()
             ->keyBy('department_id');
 
-        $upcomingPlanCounts = WeeklyTask::where('year', $year)
-            ->where('month', $month)
+        $upcomingPlanCounts = WeeklyTask::where('year', $nextPeriod['year'])
+            ->where('month', $nextPeriod['month'])
             ->where('week_number', $planWeek)
             ->whereIn('department_id', $deptIds)
             ->selectRaw('department_id, COUNT(*) as total')
@@ -92,8 +108,8 @@ class DeadlineCheckCommand extends Command
             ->get()
             ->keyBy('department_id');
 
-        $plansByDept = WeeklyPlan::where('year', $year)
-            ->where('month', $month)
+        $plansByDept = WeeklyPlan::where('year', $nextPeriod['year'])
+            ->where('month', $nextPeriod['month'])
             ->where('week_number', $planWeek)
             ->whereIn('department_id', $deptIds)
             ->get()

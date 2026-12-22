@@ -37,10 +37,22 @@ class WeeklyReminderCommand extends Command
         // Weekly planning schedules operational tasks for the upcoming week
         if ($this->option('week')) {
             $week = (int)$this->option('week');
-            $planWeek = min(5, $week + 1);
+            $nextPeriod = function_exists('get_next_planning_week')
+                ? get_next_planning_week($year, $month, $week)
+                : ['year' => $year, 'month' => $month, 'week' => min(5, $week + 1)];
+            $planYear = $nextPeriod['year'];
+            $planMonth = $nextPeriod['month'];
+            $planWeek = $nextPeriod['week'];
         } else {
-            $week = ($currentEthWeek > 1) ? $currentEthWeek - 1 : 1;
-            $planWeek = ($currentEthWeek > 1) ? $currentEthWeek : min(5, 2);
+            $planYear = $year;
+            $planMonth = $month;
+            $planWeek = $currentEthWeek;
+            $prevPeriod = function_exists('get_previous_planning_week')
+                ? get_previous_planning_week($year, $month, $currentEthWeek)
+                : ['year' => $year, 'month' => $month, 'week' => ($currentEthWeek > 1 ? $currentEthWeek - 1 : 1)];
+            $year = $prevPeriod['year'];
+            $month = $prevPeriod['month'];
+            $week = $prevPeriod['week'];
         }
 
         $this->info("Executing Weekly Reminder [Type: {$type}, Stage: {$stage}] for {$month} {$year} (Report Week {$week}, Plan Week {$planWeek})...");
@@ -121,14 +133,14 @@ class WeeklyReminderCommand extends Command
 
             // 2. Evaluate Weekly Task Planning Submission Status (Week $planWeek)
             $wPlan = WeeklyPlan::where('department_id', $dept->id)
-                ->where('year', $year)
-                ->where('month', $month)
+                ->where('year', $planYear)
+                ->where('month', $planMonth)
                 ->where('week_number', $planWeek)
                 ->first();
 
             $planTasksCount = \App\Models\WeeklyTask::where('department_id', $dept->id)
-                ->where('year', $year)
-                ->where('month', $month)
+                ->where('year', $planYear)
+                ->where('month', $planMonth)
                 ->where('week_number', $planWeek)
                 ->count();
 
@@ -190,7 +202,7 @@ class WeeklyReminderCommand extends Command
 
                     $buttons = [];
                     $perfUrl = url("/weekly/performance?year=" . urlencode($year) . "&month=" . urlencode($month) . "&week=" . $week);
-                    $planUrl = url("/weekly/plans?year=" . urlencode($year) . "&month=" . urlencode($month) . "&week=" . $planWeek);
+                    $planUrl = url("/weekly/plans?year=" . urlencode($planYear) . "&month=" . urlencode($planMonth) . "&week=" . $planWeek);
 
                     if (!$isPerfSubmitted) {
                         $buttons[] = [['text' => "📊 Submit Week {$week} Performance", 'url' => $perfUrl]];
@@ -258,11 +270,11 @@ class WeeklyReminderCommand extends Command
                     $this->line("- Reminding Task Scheduling: {$dept->department_name} ({$safeHeadName})");
 
                     if ($telegram->isConfigured() && !empty($chatId)) {
-                        $planUrl = url("/weekly/plans?year=" . urlencode($year) . "&month=" . urlencode($month) . "&week=" . $planWeek);
+                        $planUrl = url("/weekly/plans?year=" . urlencode($planYear) . "&month=" . urlencode($planMonth) . "&week=" . $planWeek);
                         $draftStatus = ($planTasksCount > 0) ? " (<i>{$planTasksCount} drafted - please click 'Submit to GM'</i>)" : "";
                         $msg = "📝 <b>Kaldis Coffee PLC — Weekly Planning Reminder</b>\n\n"
                              . "Dear <b>{$safeHeadName}</b> ({$safeDeptName}),\n\n"
-                             . "This is a reminder to schedule your department's <b>Weekly Operational Tasks</b> for <b>{$month} {$year}, Week {$planWeek}</b>{$draftStatus}.\n\n"
+                             . "This is a reminder to schedule your department's <b>Weekly Operational Tasks</b> for <b>{$planMonth} {$planYear}, Week {$planWeek}</b>{$draftStatus}.\n\n"
                              . "📅 <b>Submission Deadline:</b> Monday 6:30 LT (12:30 PM Midday)\n"
                              . "🎯 Align your weekly deliverables with active monthly targets and strategic goals.\n\n"
                              . "☕ <i>Kaldis Coffee PLC — Planning & Operational Governance</i>\n"

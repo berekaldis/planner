@@ -189,6 +189,12 @@ if (!function_exists('get_ethiopian_period')) {
         $dayNameAm = $dayNames[$dotw]['am'] ?? '';
 
         $week = (int)min(5, max(1, ceil($ed / 7)));
+        if (function_exists('kaldis_find_week_number_for_date')) {
+            $customWeek = kaldis_find_week_number_for_date("{$ey} E.C.", $ethMonth, $gy, $gm, $gd);
+            if ($customWeek !== null) {
+                $week = $customWeek;
+            }
+        }
 
         return [
             'year' => "{$ey} E.C.",
@@ -347,10 +353,385 @@ if (!function_exists('get_current_planning_year')) {
 }
 
 if (!function_exists('get_current_planning_week')) {
-    function get_current_planning_week(): int
+    function get_current_planning_week(?string $year = null, ?string $month = null, ?string $gregorianDate = null): int
     {
-        $period = get_ethiopian_period();
+        $ts = $gregorianDate ? strtotime($gregorianDate) : time();
+        $gy = (int)date('Y', $ts);
+        $gm = (int)date('n', $ts);
+        $gd = (int)date('j', $ts);
+
+        if ($year && $month && function_exists('kaldis_find_week_number_for_date')) {
+            $customWeek = kaldis_find_week_number_for_date($year, $month, $gy, $gm, $gd);
+            if ($customWeek !== null) {
+                return $customWeek;
+            }
+        } else {
+            $resolvedYear = get_current_planning_year();
+            $resolvedMonth = get_current_planning_month();
+            if (function_exists('kaldis_find_week_number_for_date')) {
+                $customWeek = kaldis_find_week_number_for_date($resolvedYear, $resolvedMonth, $gy, $gm, $gd);
+                if ($customWeek !== null) {
+                    return $customWeek;
+                }
+            }
+        }
+
+        $period = get_ethiopian_period($gregorianDate);
         return $period['week'];
+    }
+}
+
+if (!function_exists('kaldis_ethiopian_month_index')) {
+    function kaldis_ethiopian_month_index(?string $month): int
+    {
+        $months = [
+            1 => 'Meskerem', 2 => 'Tikimt', 3 => 'Hidar', 4 => 'Tahsas',
+            5 => 'Tir', 6 => 'Yakatit', 7 => 'Megabit', 8 => 'Miazia',
+            9 => 'Ginbot', 10 => 'Sene', 11 => 'Hamle', 12 => 'Nehase', 13 => 'Pagumen'
+        ];
+        $norm = normalize_ethiopian_month($month);
+        $idx = array_search($norm, $months, true);
+        return $idx ? (int)$idx : 1;
+    }
+}
+
+if (!function_exists('kaldis_infer_ethiopian_year_for_month')) {
+    /**
+     * Resolve exact Ethiopian year for a target month relative to a base planning year & month
+     * (handles boundary months like Nehase before Meskerem, or Meskerem after Nehase).
+     */
+    function kaldis_infer_ethiopian_year_for_month(string $baseYear, string $baseMonth, string $targetMonth, ?int $explicitYear = null): int
+    {
+        if ($explicitYear && $explicitYear >= 2000) {
+            return $explicitYear;
+        }
+        $baseY = (int)preg_replace('/[^0-9]/', '', $baseYear) ?: 2019;
+        $baseM = kaldis_ethiopian_month_index($baseMonth);
+        $targetM = kaldis_ethiopian_month_index($targetMonth);
+
+        if ($baseM <= 2 && $targetM >= 11) {
+            return $baseY - 1;
+        }
+        if ($baseM >= 11 && $targetM <= 2) {
+            return $baseY + 1;
+        }
+        return $baseY;
+    }
+}
+
+if (!function_exists('kaldis_ethiopian_date_to_carbon')) {
+    function kaldis_ethiopian_date_to_carbon(int $ethYear, string $ethMonth, int $ethDay, string $timeStr = '12:30'): \Carbon\Carbon
+    {
+        $mNum = kaldis_ethiopian_month_index($ethMonth);
+        $maxDay = ($mNum === 13) ? 6 : 30;
+        $safeDay = max(1, min($maxDay, $ethDay));
+        [$gy, $gm, $gd] = ethiopian_to_gregorian_date($ethYear, $mNum, $safeDay);
+
+        $parts = explode(':', trim($timeStr));
+        $h = max(0, min(23, (int)($parts[0] ?? 12)));
+        $m = max(0, min(59, (int)($parts[1] ?? 30)));
+
+        return \Carbon\Carbon::create($gy, $gm, $gd, $h, $m, 0, 'Africa/Addis_Ababa');
+    }
+}
+
+if (!function_exists('kaldis_get_custom_month_weeks_all')) {
+    function kaldis_get_custom_month_weeks_all(): array
+    {
+        try {
+            $raw = \Illuminate\Support\Facades\DB::table('system_settings')
+                ->where('setting_key', 'custom_month_weeks')
+                ->value('setting_value');
+            if (!empty($raw)) {
+                $decoded = json_decode((string)$raw, true);
+                if (is_array($decoded)) {
+                    return $decoded;
+                }
+            }
+        } catch (\Throwable $e) {}
+
+        return [];
+    }
+}
+
+if (!function_exists('kaldis_find_week_number_for_date')) {
+    function kaldis_find_week_number_for_date(string $year, string $month, int $gy, int $gm, int $gd): ?int
+    {
+        $all = kaldis_get_custom_month_weeks_all();
+        $normMonth = normalize_ethiopian_month($month);
+        $weeks = $all[$year][$normMonth] ?? null;
+        if (!is_array($weeks) || empty($weeks)) {
+            return null;
+        }
+
+        $target = \Carbon\Carbon::create($gy, $gm, $gd, 12, 0, 0, 'Africa/Addis_Ababa');
+        for ($w = 1; $w <= 5; $w++) {
+            $entry = $weeks[(string)$w] ?? $weeks[$w] ?? null;
+            if (!is_array($entry) || empty($entry['start_month']) || empty($entry['start_day']) || empty($entry['end_month']) || empty($entry['end_day'])) {
+                continue;
+            }
+            $sY = kaldis_infer_ethiopian_year_for_month($year, $normMonth, (string)$entry['start_month'], isset($entry['start_year']) ? (int)$entry['start_year'] : null);
+            $eY = kaldis_infer_ethiopian_year_for_month($year, $normMonth, (string)$entry['end_month'], isset($entry['end_year']) ? (int)$entry['end_year'] : null);
+            $start = kaldis_ethiopian_date_to_carbon($sY, (string)$entry['start_month'], (int)$entry['start_day'], '00:00');
+            $end = kaldis_ethiopian_date_to_carbon($eY, (string)$entry['end_month'], (int)$entry['end_day'], '23:59');
+            if ($target->betweenIncluded($start, $end)) {
+                return $w;
+            }
+        }
+
+        return null;
+    }
+}
+
+if (!function_exists('get_week_schedule_entry')) {
+    /**
+     * Fetch the configured week definition (start/end dates, plan deadline, perf deadline)
+     * from System Settings for a given (year, month, week 1..5). Returns null if not configured.
+     */
+    function get_week_schedule_entry(string $year, string $month, int $weekNumber): ?array
+    {
+        if ($weekNumber < 1 || $weekNumber > 5) {
+            return null;
+        }
+        $all = kaldis_get_custom_month_weeks_all();
+        $normMonth = normalize_ethiopian_month($month);
+        $entry = $all[$year][$normMonth][(string)$weekNumber]
+            ?? $all[$year][$normMonth][$weekNumber]
+            ?? null;
+
+        if (!is_array($entry) || empty($entry)) {
+            return null;
+        }
+
+        $startMonth = normalize_ethiopian_month((string)($entry['start_month'] ?? $normMonth));
+        $startDay = (int)($entry['start_day'] ?? 1);
+        $startYear = kaldis_infer_ethiopian_year_for_month($year, $normMonth, $startMonth, isset($entry['start_year']) ? (int)$entry['start_year'] : null);
+
+        $endMonth = normalize_ethiopian_month((string)($entry['end_month'] ?? $normMonth));
+        $endDay = (int)($entry['end_day'] ?? 6);
+        $endYear = kaldis_infer_ethiopian_year_for_month($year, $normMonth, $endMonth, isset($entry['end_year']) ? (int)$entry['end_year'] : null);
+
+        $planDueMonth = normalize_ethiopian_month((string)($entry['plan_due_month'] ?? $startMonth));
+        $planDueDay = (int)($entry['plan_due_day'] ?? $startDay);
+        $planDueTime = trim((string)($entry['plan_due_time'] ?? kaldis_setting('weekly_plan_deadline_time', '12:30'))) ?: '12:30';
+        $planDueYear = kaldis_infer_ethiopian_year_for_month($year, $normMonth, $planDueMonth, isset($entry['plan_due_year']) ? (int)$entry['plan_due_year'] : null);
+
+        $perfDueMonth = normalize_ethiopian_month((string)($entry['perf_due_month'] ?? $endMonth));
+        $perfDueDay = (int)($entry['perf_due_day'] ?? $endDay);
+        $perfDueTime = trim((string)($entry['perf_due_time'] ?? kaldis_setting('weekly_deadline_time', '12:30'))) ?: '12:30';
+        $perfDueYear = kaldis_infer_ethiopian_year_for_month($year, $normMonth, $perfDueMonth, isset($entry['perf_due_year']) ? (int)$entry['perf_due_year'] : null);
+
+        $planCarbon = kaldis_ethiopian_date_to_carbon($planDueYear, $planDueMonth, $planDueDay, $planDueTime);
+        $perfCarbon = kaldis_ethiopian_date_to_carbon($perfDueYear, $perfDueMonth, $perfDueDay, $perfDueTime);
+
+        return [
+            'week' => $weekNumber,
+            'start_month' => $startMonth,
+            'start_day' => $startDay,
+            'start_year' => $startYear,
+            'end_month' => $endMonth,
+            'end_day' => $endDay,
+            'end_year' => $endYear,
+            'week_range' => ($startMonth === $endMonth)
+                ? "{$startMonth} {$startDay} – {$endDay}"
+                : "{$startMonth} {$startDay} – {$endMonth} {$endDay}",
+            'plan_due_month' => $planDueMonth,
+            'plan_due_day' => $planDueDay,
+            'plan_due_year' => $planDueYear,
+            'plan_due_time' => $planDueTime,
+            'plan_due_carbon' => $planCarbon,
+            'perf_due_month' => $perfDueMonth,
+            'perf_due_day' => $perfDueDay,
+            'perf_due_year' => $perfDueYear,
+            'perf_due_time' => $perfDueTime,
+            'perf_due_carbon' => $perfCarbon,
+        ];
+    }
+}
+
+if (!function_exists('kaldis_generate_default_month_weeks')) {
+    /**
+     * Build a complete 12-month x 5-week schedule for a planning year.
+     * Modes:
+     * - 'six_day_split': W1=1-6, W2=7-12, W3=13-18, W4=19-24, W5=25-30 with Monday cutoffs.
+     * - 'monday_cycle': Continuous 7-day Monday cycles starting from Meskerem Week 1 Monday (5 weeks/month).
+     */
+    function kaldis_generate_default_month_weeks(string $year, string $mode = 'six_day_split', ?string $firstMondayGregorian = null, string $planTime = '12:30', string $perfTime = '12:30'): array
+    {
+        $months = get_ethiopian_months();
+        $yNum = (int)preg_replace('/[^0-9]/', '', $year) ?: 2019;
+        $ethMonthNames = [
+            1 => 'Meskerem', 2 => 'Tikimt', 3 => 'Hidar', 4 => 'Tahsas',
+            5 => 'Tir', 6 => 'Yakatit', 7 => 'Megabit', 8 => 'Miazia',
+            9 => 'Ginbot', 10 => 'Sene', 11 => 'Hamle', 12 => 'Nehase', 13 => 'Pagumen'
+        ];
+
+        $toEthFields = function (\Carbon\Carbon $dt, string $prefix) use ($ethMonthNames): array {
+            [$ey, $em, $ed] = gregorian_to_ethiopian_date((int)$dt->format('Y'), (int)$dt->format('n'), (int)$dt->format('j'));
+            return [
+                "{$prefix}_year" => $ey,
+                "{$prefix}_month" => $ethMonthNames[$em] ?? 'Meskerem',
+                "{$prefix}_day" => $ed,
+            ];
+        };
+
+        $result = [];
+
+        if ($mode === 'monday_cycle') {
+            if ($firstMondayGregorian) {
+                $cursor = \Carbon\Carbon::parse($firstMondayGregorian, 'Africa/Addis_Ababa')->startOfDay();
+            } else {
+                // Find first Monday of Meskerem in $yNum E.C.
+                [$gy, $gm, $gd] = ethiopian_to_gregorian_date($yNum, 1, 1);
+                $cursor = \Carbon\Carbon::create($gy, $gm, $gd, 0, 0, 0, 'Africa/Addis_Ababa');
+                while ($cursor->dayOfWeek !== \Carbon\Carbon::MONDAY) {
+                    $cursor->addDay();
+                }
+            }
+
+            foreach ($months as $mName) {
+                $result[$mName] = [];
+                for ($w = 1; $w <= 5; $w++) {
+                    $start = $cursor->copy();
+                    $end = $cursor->copy()->addDays(6);
+                    $planDue = $start->copy();
+                    $perfDue = $start->copy()->addDays(7);
+
+                    $row = array_merge(
+                        $toEthFields($start, 'start'),
+                        $toEthFields($end, 'end'),
+                        $toEthFields($planDue, 'plan_due'),
+                        ['plan_due_time' => $planTime],
+                        $toEthFields($perfDue, 'perf_due'),
+                        ['perf_due_time' => $perfTime]
+                    );
+                    $result[$mName][(string)$w] = $row;
+                    $cursor->addDays(7);
+                }
+            }
+            return $result;
+        }
+
+        // Default: six_day_split (Days 1-6, 7-12, 13-18, 19-24, 25-30)
+        $targetDow = strtolower(kaldis_setting('weekly_deadline_day', 'Monday'));
+        $dowMap = [
+            'sunday' => \Carbon\Carbon::SUNDAY, 'monday' => \Carbon\Carbon::MONDAY,
+            'tuesday' => \Carbon\Carbon::TUESDAY, 'wednesday' => \Carbon\Carbon::WEDNESDAY,
+            'thursday' => \Carbon\Carbon::THURSDAY, 'friday' => \Carbon\Carbon::FRIDAY,
+            'saturday' => \Carbon\Carbon::SATURDAY,
+        ];
+        $dowInt = $dowMap[$targetDow] ?? \Carbon\Carbon::MONDAY;
+
+        $ranges = [
+            1 => [1, 6],
+            2 => [7, 12],
+            3 => [13, 18],
+            4 => [19, 24],
+            5 => [25, 30],
+        ];
+
+        foreach ($months as $idx => $mName) {
+            $mNum = $idx + 1;
+            $result[$mName] = [];
+            foreach ($ranges as $w => [$sDay, $eDay]) {
+                $start = kaldis_ethiopian_date_to_carbon($yNum, $mName, $sDay, '00:00');
+                $end = kaldis_ethiopian_date_to_carbon($yNum, $mName, $eDay, '23:59');
+
+                // Plan deadline: nearest submission weekday on or before start+2 days (start of week)
+                $planDue = $start->copy();
+                while ($planDue->dayOfWeek !== $dowInt) {
+                    $planDue->addDay();
+                }
+                // Performance deadline: first submission weekday strictly after end date (or on end+1..7)
+                $perfDue = $end->copy()->startOfDay()->addDay();
+                while ($perfDue->dayOfWeek !== $dowInt) {
+                    $perfDue->addDay();
+                }
+
+                $result[$mName][(string)$w] = array_merge(
+                    ['start_year' => $yNum, 'start_month' => $mName, 'start_day' => $sDay],
+                    ['end_year' => $yNum, 'end_month' => $mName, 'end_day' => $eDay],
+                    $toEthFields($planDue, 'plan_due'),
+                    ['plan_due_time' => $planTime],
+                    $toEthFields($perfDue, 'perf_due'),
+                    ['perf_due_time' => $perfTime]
+                );
+            }
+        }
+
+        return $result;
+    }
+}
+
+if (!function_exists('get_next_planning_week')) {
+    function get_next_planning_week(string $year, string $month, int $weekNumber): array
+    {
+        if ($weekNumber < 5) {
+            return [
+                'year' => $year,
+                'month' => normalize_ethiopian_month($month),
+                'week' => $weekNumber + 1,
+            ];
+        }
+
+        $months = get_ethiopian_months();
+        $norm = normalize_ethiopian_month($month);
+        $idx = array_search($norm, $months, true);
+        if ($idx === false) {
+            $idx = 0;
+        }
+        $yNum = (int)preg_replace('/[^0-9]/', '', $year) ?: 2019;
+
+        if ($idx >= count($months) - 1) {
+            return [
+                'year' => ($yNum + 1) . ' E.C.',
+                'month' => $months[0],
+                'week' => 1,
+            ];
+        }
+
+        return [
+            'year' => $year,
+            'month' => $months[$idx + 1],
+            'week' => 1,
+        ];
+    }
+}
+
+if (!function_exists('get_previous_planning_week')) {
+    function get_previous_planning_week(string $year, string $month, int $weekNumber): array
+    {
+        if ($weekNumber > 1) {
+            return [
+                'year' => $year,
+                'month' => normalize_ethiopian_month($month),
+                'week' => $weekNumber - 1,
+            ];
+        }
+
+        $months = get_ethiopian_months();
+        $norm = normalize_ethiopian_month($month);
+        $idx = array_search($norm, $months, true);
+        if ($idx === false) {
+            $idx = 0;
+        }
+        $yNum = (int)preg_replace('/[^0-9]/', '', $year) ?: 2019;
+        $configuredPrevWeek = (int)kaldis_setting('weekly_prev_month_last_week', 5);
+        $prevWeek = in_array($configuredPrevWeek, [4, 5], true) ? $configuredPrevWeek : 5;
+
+        if ($idx === 0) {
+            return [
+                'year' => ($yNum - 1) . ' E.C.',
+                'month' => $months[count($months) - 1],
+                'week' => $prevWeek,
+            ];
+        }
+
+        return [
+            'year' => $year,
+            'month' => $months[$idx - 1],
+            'week' => $prevWeek,
+        ];
     }
 }
 
@@ -603,7 +984,46 @@ if (!function_exists('get_weekly_cycle_deadline')) {
      */
     function get_weekly_cycle_deadline(string $year, string $month, int $perfWeek, $submittedAt = null, ?string $overrideDay = null, ?string $overrideTime = null): array
     {
-        $planWeek = min(5, $perfWeek + 1);
+        $nextPeriod = get_next_planning_week($year, $month, $perfWeek);
+        $planWeek = $nextPeriod['week'];
+
+        // Check if custom month-week schedule is defined in System Settings
+        if ($overrideDay === null && $overrideTime === null) {
+            $customEntry = get_week_schedule_entry($year, $month, $perfWeek);
+            if ($customEntry && !empty($customEntry['perf_due_carbon'])) {
+                $deadlineCarbon = $customEntry['perf_due_carbon']->copy();
+                if ($submittedAt instanceof \DateTimeInterface) {
+                    $evalTime = \Carbon\Carbon::instance($submittedAt)->timezone('Africa/Addis_Ababa');
+                } elseif ($submittedAt) {
+                    $evalTime = \Carbon\Carbon::parse($submittedAt, 'Africa/Addis_Ababa')->timezone('Africa/Addis_Ababa');
+                } else {
+                    $evalTime = \Carbon\Carbon::now('Africa/Addis_Ababa');
+                }
+                $isLate = $evalTime->gt($deadlineCarbon);
+                $deadlineDayName = $deadlineCarbon->format('l');
+                $ethTimeStr = format_time_with_ethiopian_lt($customEntry['perf_due_time']);
+                $ethMonthName = $customEntry['perf_due_month'];
+                $ethDayFound = $customEntry['perf_due_day'];
+                $ethYearFound = $customEntry['perf_due_year'];
+
+                return [
+                    'perf_week' => $perfWeek,
+                    'plan_week' => $planWeek,
+                    'week_range' => $customEntry['week_range'],
+                    'deadline_carbon' => $deadlineCarbon,
+                    'deadline_formatted' => $deadlineCarbon->format('Y-m-d H:i:s'),
+                    'deadline_display' => "{$ethMonthName} {$ethDayFound} ({$deadlineDayName}) at {$ethTimeStr}",
+                    'eth_month' => $ethMonthName,
+                    'eth_day' => $ethDayFound,
+                    'eth_year' => "{$ethYearFound} E.C.",
+                    'eth_full_str' => "{$ethMonthName} {$ethDayFound}, {$ethYearFound} E.C. {$deadlineDayName} at {$ethTimeStr}",
+                    'is_late' => $isLate,
+                    'compliance' => $isLate ? 'LATE' : 'ON_TIME',
+                    'is_custom_schedule' => true,
+                ];
+            }
+        }
+
         $deadlineDayName = $overrideDay ?: kaldis_setting('weekly_deadline_day', 'Monday');
         $deadlineTime = $overrideTime ?: kaldis_setting('weekly_deadline_time', '12:30');
         $timeParts = explode(':', $deadlineTime);
@@ -718,6 +1138,41 @@ if (!function_exists('get_weekly_plan_deadline')) {
      */
     function get_weekly_plan_deadline(string $year, string $month, int $planWeek, $submittedAt = null): array
     {
+        // Check if custom month-week schedule is defined in System Settings
+        $customEntry = get_week_schedule_entry($year, $month, $planWeek);
+        if ($customEntry && !empty($customEntry['plan_due_carbon'])) {
+            $deadlineCarbon = $customEntry['plan_due_carbon']->copy();
+            if ($submittedAt instanceof \DateTimeInterface) {
+                $evalTime = \Carbon\Carbon::instance($submittedAt)->timezone('Africa/Addis_Ababa');
+            } elseif ($submittedAt) {
+                $evalTime = \Carbon\Carbon::parse($submittedAt, 'Africa/Addis_Ababa')->timezone('Africa/Addis_Ababa');
+            } else {
+                $evalTime = \Carbon\Carbon::now('Africa/Addis_Ababa');
+            }
+            $isLate = $evalTime->gt($deadlineCarbon);
+            $deadlineDayName = $deadlineCarbon->format('l');
+            $ethTimeStr = format_time_with_ethiopian_lt($customEntry['plan_due_time']);
+            $ethMonthName = $customEntry['plan_due_month'];
+            $ethDayFound = $customEntry['plan_due_day'];
+            $ethYearFound = $customEntry['plan_due_year'];
+
+            return [
+                'perf_week' => $planWeek > 1 ? $planWeek - 1 : 5,
+                'plan_week' => $planWeek,
+                'week_range' => $customEntry['week_range'],
+                'deadline_carbon' => $deadlineCarbon,
+                'deadline_formatted' => $deadlineCarbon->format('Y-m-d H:i:s'),
+                'deadline_display' => "{$ethMonthName} {$ethDayFound} ({$deadlineDayName}) at {$ethTimeStr}",
+                'eth_month' => $ethMonthName,
+                'eth_day' => $ethDayFound,
+                'eth_year' => "{$ethYearFound} E.C.",
+                'eth_full_str' => "{$ethMonthName} {$ethDayFound}, {$ethYearFound} E.C. {$deadlineDayName} at {$ethTimeStr}",
+                'is_late' => $isLate,
+                'compliance' => $isLate ? 'LATE' : 'ON_TIME',
+                'is_custom_schedule' => true,
+            ];
+        }
+
         $planDayName = kaldis_setting('weekly_plan_deadline_day', kaldis_setting('weekly_deadline_day', 'Monday'));
         $planTime = kaldis_setting('weekly_plan_deadline_time', kaldis_setting('weekly_deadline_time', '12:30'));
 
@@ -1185,7 +1640,10 @@ if (!function_exists('evaluate_weekly_cycle_compliance')) {
      */
     function evaluate_weekly_cycle_compliance(int $deptId, string $year, string $month, int $perfWeek, ?array $preloaded = null): array
     {
-        $planWeek = min(5, $perfWeek + 1);
+        $nextPeriod = get_next_planning_week($year, $month, $perfWeek);
+        $planYear = $nextPeriod['year'];
+        $planMonth = $nextPeriod['month'];
+        $planWeek = $nextPeriod['week'];
 
         $report = ($preloaded && array_key_exists('report', $preloaded))
             ? $preloaded['report']
@@ -1206,8 +1664,8 @@ if (!function_exists('evaluate_weekly_cycle_compliance')) {
         $upcomingPlan = ($preloaded && array_key_exists('upcoming_plan', $preloaded))
             ? $preloaded['upcoming_plan']
             : \App\Models\WeeklyPlan::where('department_id', $deptId)
-                ->where('year', $year)
-                ->where('month', $month)
+                ->where('year', $planYear)
+                ->where('month', $planMonth)
                 ->where('week_number', $planWeek)
                 ->first();
 
@@ -1234,8 +1692,8 @@ if (!function_exists('evaluate_weekly_cycle_compliance')) {
         $upcomingPlanTasks = ($preloaded && isset($preloaded['upcoming_plan_tasks']))
             ? (int)$preloaded['upcoming_plan_tasks']
             : \App\Models\WeeklyTask::where('department_id', $deptId)
-                ->where('year', $year)
-                ->where('month', $month)
+                ->where('year', $planYear)
+                ->where('month', $planMonth)
                 ->where('week_number', $planWeek)
                 ->count();
 

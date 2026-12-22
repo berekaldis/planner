@@ -23,8 +23,12 @@ class PerformanceController extends Controller
         $user = Auth::user();
         $selectedYear = $request->query('year', kaldis_setting('current_planning_year', config('kaldis.current_planning_year')));
         $selectedMonth = $request->query('month', kaldis_setting('current_planning_month', config('kaldis.current_planning_month')));
-        $selectedWeek = (int)$request->query('week', 1);
-        $nextWeek = min(5, $selectedWeek + 1);
+        $defaultWeek = function_exists('get_current_planning_week') ? get_current_planning_week($selectedYear, $selectedMonth) : 1;
+        $selectedWeek = max(1, min(5, (int)$request->query('week', $defaultWeek)));
+        $nextPeriod = function_exists('get_next_planning_week')
+            ? get_next_planning_week($selectedYear, $selectedMonth, $selectedWeek)
+            : ['year' => $selectedYear, 'month' => $selectedMonth, 'week' => min(5, $selectedWeek + 1)];
+        $nextWeek = $nextPeriod['week'];
 
         if ($user->canAccessAllDepartments()) {
             $allDepartments = Department::where('active', 1)->orderBy('department_name')->get();
@@ -92,9 +96,9 @@ class PerformanceController extends Controller
             }
 
             $nextWeekTasks = WeeklyTask::where('department_id', $deptId)
-                ->where('year', $selectedYear)
-                ->where('month', $selectedMonth)
-                ->where('week_number', $nextWeek)
+                ->where('year', $nextPeriod['year'])
+                ->where('month', $nextPeriod['month'])
+                ->where('week_number', $nextPeriod['week'])
                 ->get();
             $nextWeekTasksCount = $nextWeekTasks->count();
             $nextWeekStratCount = $nextWeekTasks->where('plan_type', 'STRATEGY')->count();
@@ -186,6 +190,7 @@ class PerformanceController extends Controller
             'notDoneTasks',
             'unratedTasks',
             'completionRate',
+            'nextPeriod',
             'nextWeek',
             'nextWeekTasksCount',
             'nextWeekStratCount',
@@ -703,11 +708,17 @@ class PerformanceController extends Controller
         $deptCode = htmlspecialchars($dept->department_code ?? "Dept #{$deptId}", ENT_QUOTES, 'UTF-8');
         $deptName = htmlspecialchars($dept->department_name ?? 'Department', ENT_QUOTES, 'UTF-8');
 
-        // Check and link the upcoming week operational plan (Week W performance + Week W+1 plan)
-        $nextWeek = min(5, (int)$validated['week_number'] + 1);
+        // Check and link the upcoming week operational plan (Week W performance + next cycle Week W+1 or Next Month W1 plan)
+        $nextPeriod = function_exists('get_next_planning_week')
+            ? get_next_planning_week($validated['year'], $validated['month'], (int)$validated['week_number'])
+            : ['year' => $validated['year'], 'month' => $validated['month'], 'week' => min(5, (int)$validated['week_number'] + 1)];
+        $nextWeek = $nextPeriod['week'];
+        $nextMonth = $nextPeriod['month'];
+        $nextYear = $nextPeriod['year'];
+
         $nextWeekTasks = WeeklyTask::where('department_id', $deptId)
-            ->where('year', $validated['year'])
-            ->where('month', $validated['month'])
+            ->where('year', $nextYear)
+            ->where('month', $nextMonth)
             ->where('week_number', $nextWeek)
             ->get();
         $nextWeekCount = $nextWeekTasks->count();
@@ -716,8 +727,8 @@ class PerformanceController extends Controller
 
         if ($nextWeekCount > 0) {
             $existingNextPlan = \App\Models\WeeklyPlan::where('department_id', $deptId)
-                ->where('year', $validated['year'])
-                ->where('month', $validated['month'])
+                ->where('year', $nextYear)
+                ->where('month', $nextMonth)
                 ->where('week_number', $nextWeek)
                 ->first();
 
@@ -736,15 +747,15 @@ class PerformanceController extends Controller
 
             try {
                 if (\Illuminate\Support\Facades\Schema::hasColumn('weekly_plans', 'notes')) {
-                    $planPayload['notes'] = "Submitted in combined weekly cycle with Week {$validated['week_number']} performance report.";
+                    $planPayload['notes'] = "Submitted in combined weekly cycle with Week {$validated['week_number']} ({$validated['month']}) performance report.";
                 }
             } catch (\Throwable $e) {}
 
             \App\Models\WeeklyPlan::updateOrCreate(
                 [
                     'department_id' => $deptId,
-                    'year' => $validated['year'],
-                    'month' => $validated['month'],
+                    'year' => $nextYear,
+                    'month' => $nextMonth,
                     'week_number' => $nextWeek,
                 ],
                 $planPayload
@@ -762,15 +773,15 @@ class PerformanceController extends Controller
 
         $planVoucherUrl = route('weekly.voucher', [
             'department_id' => $deptId,
-            'year' => $validated['year'],
-            'month' => $validated['month'],
+            'year' => $nextYear,
+            'month' => $nextMonth,
             'week' => $nextWeek,
             'type' => 'plan',
         ]);
 
         if ($nextWeekCount > 0) {
             $notifTitle = "📝 Weekly Task Scheduled: {$deptCode}";
-            $notifMessage = "<b>{$deptName}</b> has officially submitted their <b>Weekly Task Schedule</b> for <b>Week {$nextWeek} ({$validated['month']} {$validated['year']})</b> along with <b>Week {$validated['week_number']} Performance Report</b>.\n\n"
+            $notifMessage = "<b>{$deptName}</b> has officially submitted their <b>Weekly Task Schedule</b> for <b>Week {$nextWeek} ({$nextMonth} {$nextYear})</b> along with <b>Week {$validated['week_number']} ({$validated['month']}) Performance Report</b>.\n\n"
                           . "📋 <b>WEEK {$nextWeek} SCHEDULED TASKS ({$nextWeekCount} Total)</b>\n"
                           . "• <b>Breakdown:</b> {$nextWeekStrat} Strategic | {$nextWeekOps} Operational\n\n";
 
@@ -798,7 +809,7 @@ class PerformanceController extends Controller
                           . "• <b>Timing Status:</b> <b>{$statusBadge}</b>\n"
                           . "• <b>Completion Rate:</b> <b>{$completionRate}%</b>\n"
                           . "• <b>Binary Execution:</b> <b>{$doneTasks} DONE</b> &bull; <b>{$notDoneTasks} NOT DONE</b> ({$totalTasks} planned)\n\n"
-                          . "ℹ️ <i>Notice: No upcoming tasks have been scheduled yet for Week {$nextWeek}.</i>\n";
+                          . "ℹ️ <i>Notice: No upcoming tasks have been scheduled yet for Week {$nextWeek} ({$nextMonth}).</i>\n";
         }
 
         $remarks = !empty($validated['notes']) ? $validated['notes'] : (!empty($validated['report_summary']) ? $validated['report_summary'] : null);

@@ -489,13 +489,52 @@ class AdminController extends Controller
         return back()->with('success', $msg);
     }
 
-    public function settings()
+    public function settings(Request $request)
     {
         $settings = SystemSetting::all()->keyBy('setting_key');
         $roles = Role::withCount('users')->get();
         $permissionMatrix = kaldis_permission_matrix(true);
 
-        return view('admin.settings', compact('settings', 'roles', 'permissionMatrix'));
+        $selectedWeekYear = (string)$request->query('weeks_year', get_current_planning_year());
+        $customAllWeeks = kaldis_get_custom_month_weeks_all();
+        $planTime = $settings['weekly_plan_deadline_time']->setting_value ?? '12:30';
+        $perfTime = $settings['weekly_deadline_time']->setting_value ?? '12:30';
+
+        $defaultSixDayWeeks = kaldis_generate_default_month_weeks($selectedWeekYear, 'six_day_split', null, $planTime, $perfTime);
+        $defaultMondayWeeks = kaldis_generate_default_month_weeks($selectedWeekYear, 'monday_cycle', null, $planTime, $perfTime);
+        $hasCustomMonthWeeks = !empty($customAllWeeks[$selectedWeekYear]);
+        $yearMonthWeeks = $hasCustomMonthWeeks ? $customAllWeeks[$selectedWeekYear] : $defaultSixDayWeeks;
+
+        // Prebuild Ethiopian -> Gregorian weekday lookup map for all dates in $selectedWeekYear (+/- 1 year) for instant UI labels
+        $ethDateMap = [];
+        $yNum = (int)preg_replace('/[^0-9]/', '', $selectedWeekYear) ?: 2019;
+        $ethMonthsMap = [
+            1 => 'Meskerem', 2 => 'Tikimt', 3 => 'Hidar', 4 => 'Tahsas',
+            5 => 'Tir', 6 => 'Yakatit', 7 => 'Megabit', 8 => 'Miazia',
+            9 => 'Ginbot', 10 => 'Sene', 11 => 'Hamle', 12 => 'Nehase', 13 => 'Pagumen'
+        ];
+        foreach ([$yNum - 1, $yNum, $yNum + 1] as $yr) {
+            foreach ($ethMonthsMap as $mIdx => $mName) {
+                $maxD = ($mIdx === 13) ? 6 : 30;
+                for ($d = 1; $d <= $maxD; $d++) {
+                    [$gy, $gm, $gd] = ethiopian_to_gregorian_date($yr, $mIdx, $d);
+                    $ts = mktime(12, 0, 0, $gm, $gd, $gy);
+                    $ethDateMap["{$yr}_{$mName}_{$d}"] = date('D, M j', $ts);
+                }
+            }
+        }
+
+        return view('admin.settings', compact(
+            'settings',
+            'roles',
+            'permissionMatrix',
+            'selectedWeekYear',
+            'hasCustomMonthWeeks',
+            'yearMonthWeeks',
+            'defaultSixDayWeeks',
+            'defaultMondayWeeks',
+            'ethDateMap'
+        ));
     }
 
     public function updateSettings(Request $request)
@@ -513,6 +552,91 @@ class AdminController extends Controller
             SystemSetting::set('custom_role_permissions', '');
             AuditLog::log('RESET_PERMISSIONS', 'admin', "Restored role permissions matrix to default");
             return back()->with('success', 'Role permissions restored to system defaults.');
+        }
+
+        if ($request->has('save_month_weeks')) {
+            $weeksYear = (string)$request->input('weeks_year', get_current_planning_year());
+            $submittedWeeks = $request->input('month_weeks', []);
+            $allWeeks = kaldis_get_custom_month_weeks_all();
+            $cleanedYear = [];
+            $months = get_ethiopian_months();
+
+            foreach ($months as $mName) {
+                $cleanedYear[$mName] = [];
+                for ($w = 1; $w <= 5; $w++) {
+                    $row = $submittedWeeks[$mName][$w] ?? $submittedWeeks[$mName][(string)$w] ?? [];
+                    $sMonth = normalize_ethiopian_month((string)($row['start_month'] ?? $mName));
+                    $eMonth = normalize_ethiopian_month((string)($row['end_month'] ?? $mName));
+                    $pDueMonth = normalize_ethiopian_month((string)($row['plan_due_month'] ?? $sMonth));
+                    $rDueMonth = normalize_ethiopian_month((string)($row['perf_due_month'] ?? $eMonth));
+
+                    $sDay = max(1, min(30, (int)($row['start_day'] ?? 1)));
+                    $eDay = max(1, min(30, (int)($row['end_day'] ?? 6)));
+                    $pDueDay = max(1, min(30, (int)($row['plan_due_day'] ?? $sDay)));
+                    $rDueDay = max(1, min(30, (int)($row['perf_due_day'] ?? $eDay)));
+
+                    $cleanedYear[$mName][(string)$w] = [
+                        'start_year' => kaldis_infer_ethiopian_year_for_month($weeksYear, $mName, $sMonth),
+                        'start_month' => $sMonth,
+                        'start_day' => $sDay,
+                        'end_year' => kaldis_infer_ethiopian_year_for_month($weeksYear, $mName, $eMonth),
+                        'end_month' => $eMonth,
+                        'end_day' => $eDay,
+                        'plan_due_year' => kaldis_infer_ethiopian_year_for_month($weeksYear, $mName, $pDueMonth),
+                        'plan_due_month' => $pDueMonth,
+                        'plan_due_day' => $pDueDay,
+                        'plan_due_time' => trim((string)($row['plan_due_time'] ?? '12:30')) ?: '12:30',
+                        'perf_due_year' => kaldis_infer_ethiopian_year_for_month($weeksYear, $mName, $rDueMonth),
+                        'perf_due_month' => $rDueMonth,
+                        'perf_due_day' => $rDueDay,
+                        'perf_due_time' => trim((string)($row['perf_due_time'] ?? '12:30')) ?: '12:30',
+                    ];
+                }
+            }
+
+            $allWeeks[$weeksYear] = $cleanedYear;
+            SystemSetting::set('custom_month_weeks', json_encode($allWeeks));
+            AuditLog::log('UPDATE_MONTH_WEEKS', 'admin', "Updated 5-week monthly schedule for {$weeksYear}");
+
+            return redirect()->route('admin.settings', ['weeks_year' => $weeksYear])
+                ->with('success', "All 12 months' 5-week schedule saved for {$weeksYear}.")
+                ->withFragment('weeks');
+        }
+
+        if ($request->has('generate_month_weeks_preset')) {
+            $weeksYear = (string)$request->input('weeks_year', get_current_planning_year());
+            $mode = (string)$request->input('preset_mode', 'six_day_split');
+            $planTime = kaldis_setting('weekly_plan_deadline_time', '12:30');
+            $perfTime = kaldis_setting('weekly_deadline_time', '12:30');
+
+            $firstMondayGreg = null;
+            if ($mode === 'monday_cycle') {
+                $startMonth = normalize_ethiopian_month((string)$request->input('preset_start_month', 'Meskerem'));
+                $startDay = max(1, min(30, (int)$request->input('preset_start_day', 1)));
+                $baseY = (int)preg_replace('/[^0-9]/', '', $weeksYear) ?: 2019;
+                $firstMondayGreg = kaldis_ethiopian_date_to_carbon($baseY, $startMonth, $startDay, '00:00')->format('Y-m-d');
+            }
+
+            $allWeeks = kaldis_get_custom_month_weeks_all();
+            $allWeeks[$weeksYear] = kaldis_generate_default_month_weeks($weeksYear, $mode, $firstMondayGreg, $planTime, $perfTime);
+            SystemSetting::set('custom_month_weeks', json_encode($allWeeks));
+            AuditLog::log('GENERATE_MONTH_WEEKS', 'admin', "Auto-generated 5-week monthly schedule ({$mode}) for {$weeksYear}");
+
+            return redirect()->route('admin.settings', ['weeks_year' => $weeksYear])
+                ->with('success', "Generated & saved 5-week schedule across all 12 months for {$weeksYear}.")
+                ->withFragment('weeks');
+        }
+
+        if ($request->has('reset_month_weeks')) {
+            $weeksYear = (string)$request->input('weeks_year', get_current_planning_year());
+            $allWeeks = kaldis_get_custom_month_weeks_all();
+            unset($allWeeks[$weeksYear]);
+            SystemSetting::set('custom_month_weeks', !empty($allWeeks) ? json_encode($allWeeks) : '');
+            AuditLog::log('RESET_MONTH_WEEKS', 'admin', "Reset 5-week schedule for {$weeksYear} to automatic mode");
+
+            return redirect()->route('admin.settings', ['weeks_year' => $weeksYear])
+                ->with('success', "Custom 5-week schedule cleared for {$weeksYear}.")
+                ->withFragment('weeks');
         }
 
         if (isset($inputs['monthly_plan_deadline_day'])) {

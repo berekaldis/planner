@@ -7,7 +7,12 @@
 <div class="d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-2 mb-4">
     <div>
         <h4 class="fw-bold text-dark mb-1">Weekly Task Planning</h4>
-        <p class="text-muted small mb-0">{{ $department ? $department->department_name : 'Select a Department' }} &bull; Week {{ $selectedWeek }} ({{ $selectedMonth }} {{ $selectedYear }})</p>
+        <p class="text-muted small mb-0">
+            {{ $department ? $department->department_name : 'Select a Department' }} &bull; Week {{ $selectedWeek }} ({{ $selectedMonth }} {{ $selectedYear }})
+            @if(!empty($cycleDeadline['week_range']))
+                &bull; <span class="text-primary fw-semibold">{{ $cycleDeadline['week_range'] }}</span>
+            @endif
+        </p>
     </div>
     <div class="d-flex flex-wrap gap-2">
         @if($department && kaldis_setting('voucher_enabled', 'true') === 'true')

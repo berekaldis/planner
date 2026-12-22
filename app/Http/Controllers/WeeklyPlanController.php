@@ -21,7 +21,8 @@ class WeeklyPlanController extends Controller
         $user = Auth::user();
         $selectedYear = $request->query('year', kaldis_setting('current_planning_year', config('kaldis.current_planning_year')));
         $selectedMonth = $request->query('month', kaldis_setting('current_planning_month', config('kaldis.current_planning_month')));
-        $selectedWeek = (int)$request->query('week', 1);
+        $defaultWeek = function_exists('get_current_planning_week') ? get_current_planning_week($selectedYear, $selectedMonth) : 1;
+        $selectedWeek = max(1, min(5, (int)$request->query('week', $defaultWeek)));
 
         if ($user->canAccessAllDepartments()) {
             $allDepartments = Department::where('active', 1)->orderBy('department_name')->get();
