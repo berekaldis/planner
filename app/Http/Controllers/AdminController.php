@@ -500,7 +500,7 @@ class AdminController extends Controller
         $planTime = $settings['weekly_plan_deadline_time']->setting_value ?? '12:30';
         $perfTime = $settings['weekly_deadline_time']->setting_value ?? '12:30';
 
-        $defaultSixDayWeeks = kaldis_generate_default_month_weeks($selectedWeekYear, 'six_day_split', null, $planTime, $perfTime);
+        $defaultSixDayWeeks = kaldis_generate_default_month_weeks($selectedWeekYear, 'standard_5_week', null, $planTime, $perfTime);
         $defaultMondayWeeks = kaldis_generate_default_month_weeks($selectedWeekYear, 'monday_cycle', null, $planTime, $perfTime);
         $hasCustomMonthWeeks = !empty($customAllWeeks[$selectedWeekYear]);
         $yearMonthWeeks = $hasCustomMonthWeeks ? $customAllWeeks[$selectedWeekYear] : $defaultSixDayWeeks;
@@ -605,7 +605,7 @@ class AdminController extends Controller
 
         if ($request->has('generate_month_weeks_preset')) {
             $weeksYear = (string)$request->input('weeks_year', get_current_planning_year());
-            $mode = (string)$request->input('preset_mode', 'six_day_split');
+            $mode = (string)$request->input('preset_mode', 'standard_5_week');
             $planTime = kaldis_setting('weekly_plan_deadline_time', '12:30');
             $perfTime = kaldis_setting('weekly_deadline_time', '12:30');
 

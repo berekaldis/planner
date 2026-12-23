@@ -187,7 +187,9 @@ class DashboardController extends Controller
             ->distinct('annual_goal_id')
             ->count('annual_goal_id');
 
-        $selectedWeek = (int)$request->query('week', (function_exists('get_current_planning_week') ? get_current_planning_week() : 1) ?: 1);
+        $currentPlanningWeek = (function_exists('get_current_planning_week') ? get_current_planning_week($selectedYear, $selectedMonth) : 1) ?: 1;
+        $defaultReportWeek = $currentPlanningWeek > 1 ? ($currentPlanningWeek - 1) : 1;
+        $selectedWeek = max(1, min(5, (int)$request->query('week', $defaultReportWeek)));
 
         $selectedDeptId = $request->query('department_id', null);
         if ($selectedDeptId !== null && $selectedDeptId !== '') {

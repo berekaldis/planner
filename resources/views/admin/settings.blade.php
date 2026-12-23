@@ -499,20 +499,20 @@
                     </div>
 
                     <div class="row g-3 align-items-end">
-                        <!-- 1-Click 6-Day Split Preset -->
+                        <!-- 1-Click Standard 5-Week Preset -->
                         <div class="col-lg-4">
                             <form method="POST" action="{{ route('admin.settings.update') }}#weeks" class="p-3 bg-light rounded-3 border h-100">
                                 @csrf
                                 <input type="hidden" name="weeks_year" value="{{ $selectedWeekYear }}">
-                                <input type="hidden" name="preset_mode" value="six_day_split">
+                                <input type="hidden" name="preset_mode" value="standard_5_week">
                                 <div class="fw-bold small text-dark mb-1">
-                                    <i class="fas fa-bolt text-warning me-1"></i> Option 1: Fixed 6-Day Month Split
+                                    <i class="fas fa-bolt text-warning me-1"></i> Option 1: Standard 5-Week Month Split
                                 </div>
                                 <div class="text-muted small mb-2" style="font-size: 0.76rem;">
-                                    W1 (1–6), W2 (7–12), W3 (13–18), W4 (19–24), W5 (25–30) inside every month with Monday cutoffs.
+                                    W1 (1–7), W2 (8–14), W3 (15–21), W4 (22–28), W5 (29–30) inside every month with exact Monday cycle cutoffs.
                                 </div>
                                 <button type="submit" name="generate_month_weeks_preset" value="1" class="btn btn-sm btn-warning text-dark fw-semibold w-100">
-                                    <i class="fas fa-magic me-1"></i> Auto-Fill 6-Day Split &amp; Save
+                                    <i class="fas fa-magic me-1"></i> Auto-Fill 5-Week Split &amp; Save
                                 </button>
                             </form>
                         </div>
@@ -622,9 +622,9 @@
                                                     @php
                                                         $row = $mWeeks[(string)$w] ?? $mWeeks[$w] ?? [];
                                                         $sM = $row['start_month'] ?? $mName;
-                                                        $sD = (int)($row['start_day'] ?? (($w - 1) * 6 + 1));
+                                                        $sD = (int)($row['start_day'] ?? (($w - 1) * 7 + 1));
                                                         $eM = $row['end_month'] ?? $mName;
-                                                        $eD = (int)($row['end_day'] ?? ($w * 6));
+                                                        $eD = (int)($row['end_day'] ?? min(30, $w * 7));
                                                         $pM = $row['plan_due_month'] ?? $sM;
                                                         $pD = (int)($row['plan_due_day'] ?? $sD);
                                                         $pT = $row['plan_due_time'] ?? '12:30';

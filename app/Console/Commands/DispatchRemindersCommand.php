@@ -35,10 +35,21 @@ class DispatchRemindersCommand extends Command
 
         $year = kaldis_setting('current_planning_year', $et['year']);
         $month = kaldis_setting('current_planning_month', $et['month']);
-        $week = (int)($et['week'] ?? 1);
+        $week = function_exists('get_current_planning_week')
+            ? get_current_planning_week($year, $month)
+            : (int)($et['week'] ?? 1);
         $day = (int)($et['day'] ?? date('j'));
 
-        $this->info("Checking reminder schedules for {$month} {$year} (Week {$week}, Day {$day}) at {$currentTime} EAT...");
+        // On Week W (e.g. Week 2 Monday), the due submission cycle is:
+        // Previous Week Performance (Week 1) + Current Week Plan (Week 2).
+        $cycleTarget = function_exists('get_previous_planning_week')
+            ? get_previous_planning_week($year, $month, $week)
+            : ['year' => $year, 'month' => $month, 'week' => ($week > 1 ? $week - 1 : 1)];
+        $cycleYear = $cycleTarget['year'];
+        $cycleMonth = $cycleTarget['month'];
+        $cyclePerfWeek = (int)$cycleTarget['week'];
+
+        $this->info("Checking reminder schedules for {$month} {$year} (Active Week {$week}, Due Cycle: {$cycleMonth} {$cycleYear} Perf W{$cyclePerfWeek} / Plan W{$week}, Day {$day}) at {$currentTime} EAT...");
 
         $dispatched = [];
 
@@ -64,16 +75,16 @@ class DispatchRemindersCommand extends Command
 
             // Stage 1: Weekend 1st Advance Reminder
             if ($force || ($currentDayOfWeek === $stage1DayNum && $currentTime >= $timeStage1)) {
-                $cacheKey = "weekly_rem_stage_first_{$year}_{$month}_{$week}";
-                if ($force || !$this->hasExecutedToday($cacheKey, 'WEEKLY_REMINDER_CHECK', 'saturday', $week)) {
+                $cacheKey = "weekly_rem_stage_first_{$cycleYear}_{$cycleMonth}_{$cyclePerfWeek}";
+                if ($force || !$this->hasExecutedToday($cacheKey, 'WEEKLY_REMINDER_CHECK', 'saturday', $cyclePerfWeek)) {
                     $this->info("-> Dispatching 1st Weekly Advance Reminder (Stage: saturday)");
                     if (!$dryRun) {
                         Artisan::call('kaldis:weekly-reminder', [
                             '--type' => 'all',
                             '--stage' => 'saturday',
-                            '--year' => $year,
-                            '--month' => $month,
-                            '--week' => $week,
+                            '--year' => $cycleYear,
+                            '--month' => $cycleMonth,
+                            '--week' => $cyclePerfWeek,
                         ]);
                         $this->markExecuted($cacheKey, 7);
                     }
@@ -83,16 +94,16 @@ class DispatchRemindersCommand extends Command
 
             // Stage 2: Weekend 2nd Advance Reminder
             if ($force || ($currentDayOfWeek === $stage2DayNum && $currentTime >= $timeStage2)) {
-                $cacheKey = "weekly_rem_stage_second_{$year}_{$month}_{$week}";
-                if ($force || !$this->hasExecutedToday($cacheKey, 'WEEKLY_REMINDER_CHECK', 'sunday', $week)) {
+                $cacheKey = "weekly_rem_stage_second_{$cycleYear}_{$cycleMonth}_{$cyclePerfWeek}";
+                if ($force || !$this->hasExecutedToday($cacheKey, 'WEEKLY_REMINDER_CHECK', 'sunday', $cyclePerfWeek)) {
                     $this->info("-> Dispatching 2nd Weekly Advance Reminder (Stage: sunday)");
                     if (!$dryRun) {
                         Artisan::call('kaldis:weekly-reminder', [
                             '--type' => 'all',
                             '--stage' => 'sunday',
-                            '--year' => $year,
-                            '--month' => $month,
-                            '--week' => $week,
+                            '--year' => $cycleYear,
+                            '--month' => $cycleMonth,
+                            '--week' => $cyclePerfWeek,
                         ]);
                         $this->markExecuted($cacheKey, 7);
                     }
@@ -102,16 +113,16 @@ class DispatchRemindersCommand extends Command
 
             // Stage 3: Deadline Day Final Morning Reminder (before cutoff)
             if ($force || ($currentDayOfWeek === $stageFinalDayNum && $currentTime >= $timeStageFinal && $currentTime < $deadlineTime)) {
-                $cacheKey = "weekly_rem_stage_final_{$year}_{$month}_{$week}";
-                if ($force || !$this->hasExecutedToday($cacheKey, 'WEEKLY_REMINDER_CHECK', 'monday', $week)) {
+                $cacheKey = "weekly_rem_stage_final_{$cycleYear}_{$cycleMonth}_{$cyclePerfWeek}";
+                if ($force || !$this->hasExecutedToday($cacheKey, 'WEEKLY_REMINDER_CHECK', 'monday', $cyclePerfWeek)) {
                     $this->info("-> Dispatching Final Morning Weekly Reminder (Stage: monday)");
                     if (!$dryRun) {
                         Artisan::call('kaldis:weekly-reminder', [
                             '--type' => 'all',
                             '--stage' => 'monday',
-                            '--year' => $year,
-                            '--month' => $month,
-                            '--week' => $week,
+                            '--year' => $cycleYear,
+                            '--month' => $cycleMonth,
+                            '--week' => $cyclePerfWeek,
                         ]);
                         $this->markExecuted($cacheKey, 7);
                     }
@@ -121,15 +132,15 @@ class DispatchRemindersCommand extends Command
 
             // Stage 4: Deadline Cutoff Escalation Alerts (after cutoff)
             if ($force || ($currentDayOfWeek === $stageFinalDayNum && $currentTime >= $cutoffCheckTime)) {
-                $cacheKey = "weekly_deadline_heads_{$year}_{$month}_{$week}";
-                if ($force || !$this->hasExecutedToday($cacheKey, 'WEEKLY_DEADLINE_CHECK', 'heads', $week)) {
+                $cacheKey = "weekly_deadline_heads_{$cycleYear}_{$cycleMonth}_{$cyclePerfWeek}";
+                if ($force || !$this->hasExecutedToday($cacheKey, 'WEEKLY_DEADLINE_CHECK', 'heads', $cyclePerfWeek)) {
                     $this->info("-> Dispatching Weekly Cutoff Delinquent Head Escalations");
                     if (!$dryRun) {
                         Artisan::call('kaldis:deadline-check', [
                             '--target' => 'heads',
-                            '--year' => $year,
-                            '--month' => $month,
-                            '--week' => $week,
+                            '--year' => $cycleYear,
+                            '--month' => $cycleMonth,
+                            '--week' => $cyclePerfWeek,
                         ]);
                         $this->markExecuted($cacheKey, 7);
                     }
@@ -139,15 +150,15 @@ class DispatchRemindersCommand extends Command
 
             // Stage 5: Weekly GM Executive Compliance Summary
             if ($force || ($currentDayOfWeek === $stageFinalDayNum && $currentTime >= $gmSummaryTime)) {
-                $cacheKey = "weekly_deadline_gm_{$year}_{$month}_{$week}";
-                if ($force || !$this->hasExecutedToday($cacheKey, 'WEEKLY_DEADLINE_CHECK', 'gm', $week)) {
+                $cacheKey = "weekly_deadline_gm_{$cycleYear}_{$cycleMonth}_{$cyclePerfWeek}";
+                if ($force || !$this->hasExecutedToday($cacheKey, 'WEEKLY_DEADLINE_CHECK', 'gm', $cyclePerfWeek)) {
                     $this->info("-> Dispatching Weekly GM Executive Compliance Summary");
                     if (!$dryRun) {
                         Artisan::call('kaldis:deadline-check', [
                             '--target' => 'gm',
-                            '--year' => $year,
-                            '--month' => $month,
-                            '--week' => $week,
+                            '--year' => $cycleYear,
+                            '--month' => $cycleMonth,
+                            '--week' => $cyclePerfWeek,
                         ]);
                         $this->markExecuted($cacheKey, 7);
                     }

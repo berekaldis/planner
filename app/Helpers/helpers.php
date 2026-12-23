@@ -556,7 +556,7 @@ if (!function_exists('kaldis_generate_default_month_weeks')) {
      * - 'six_day_split': W1=1-6, W2=7-12, W3=13-18, W4=19-24, W5=25-30 with Monday cutoffs.
      * - 'monday_cycle': Continuous 7-day Monday cycles starting from Meskerem Week 1 Monday (5 weeks/month).
      */
-    function kaldis_generate_default_month_weeks(string $year, string $mode = 'six_day_split', ?string $firstMondayGregorian = null, string $planTime = '12:30', string $perfTime = '12:30'): array
+    function kaldis_generate_default_month_weeks(string $year, string $mode = 'standard_5_week', ?string $firstMondayGregorian = null, string $planTime = '12:30', string $perfTime = '12:30'): array
     {
         $months = get_ethiopian_months();
         $yNum = (int)preg_replace('/[^0-9]/', '', $year) ?: 2019;
@@ -612,48 +612,31 @@ if (!function_exists('kaldis_generate_default_month_weeks')) {
             return $result;
         }
 
-        // Default: six_day_split (Days 1-6, 7-12, 13-18, 19-24, 25-30)
-        $targetDow = strtolower(kaldis_setting('weekly_deadline_day', 'Monday'));
-        $dowMap = [
-            'sunday' => \Carbon\Carbon::SUNDAY, 'monday' => \Carbon\Carbon::MONDAY,
-            'tuesday' => \Carbon\Carbon::TUESDAY, 'wednesday' => \Carbon\Carbon::WEDNESDAY,
-            'thursday' => \Carbon\Carbon::THURSDAY, 'friday' => \Carbon\Carbon::FRIDAY,
-            'saturday' => \Carbon\Carbon::SATURDAY,
-        ];
-        $dowInt = $dowMap[$targetDow] ?? \Carbon\Carbon::MONDAY;
-
+        // Standard 5-Week Ethiopian Month Split: Days 1-7, 8-14, 15-21, 22-28, 29-30
+        // Matches get_ethiopian_period() week boundaries and aligns Plan & Perf cutoffs with get_weekly_plan_deadline / get_weekly_cycle_deadline.
         $ranges = [
-            1 => [1, 6],
-            2 => [7, 12],
-            3 => [13, 18],
-            4 => [19, 24],
-            5 => [25, 30],
+            1 => [1, 7],
+            2 => [8, 14],
+            3 => [15, 21],
+            4 => [22, 28],
+            5 => [29, 30],
         ];
 
-        foreach ($months as $idx => $mName) {
-            $mNum = $idx + 1;
+        $planDayName = kaldis_setting('weekly_plan_deadline_day', kaldis_setting('weekly_deadline_day', 'Monday'));
+        $perfDayName = kaldis_setting('weekly_deadline_day', 'Monday');
+
+        foreach ($months as $mName) {
             $result[$mName] = [];
             foreach ($ranges as $w => [$sDay, $eDay]) {
-                $start = kaldis_ethiopian_date_to_carbon($yNum, $mName, $sDay, '00:00');
-                $end = kaldis_ethiopian_date_to_carbon($yNum, $mName, $eDay, '23:59');
-
-                // Plan deadline: nearest submission weekday on or before start+2 days (start of week)
-                $planDue = $start->copy();
-                while ($planDue->dayOfWeek !== $dowInt) {
-                    $planDue->addDay();
-                }
-                // Performance deadline: first submission weekday strictly after end date (or on end+1..7)
-                $perfDue = $end->copy()->startOfDay()->addDay();
-                while ($perfDue->dayOfWeek !== $dowInt) {
-                    $perfDue->addDay();
-                }
+                $pDeadline = get_weekly_plan_deadline($year, $mName, $w, null, true);
+                $rDeadline = get_weekly_cycle_deadline($year, $mName, $w, null, $perfDayName, $perfTime, true);
 
                 $result[$mName][(string)$w] = array_merge(
                     ['start_year' => $yNum, 'start_month' => $mName, 'start_day' => $sDay],
                     ['end_year' => $yNum, 'end_month' => $mName, 'end_day' => $eDay],
-                    $toEthFields($planDue, 'plan_due'),
+                    $toEthFields($pDeadline['deadline_carbon'], 'plan_due'),
                     ['plan_due_time' => $planTime],
-                    $toEthFields($perfDue, 'perf_due'),
+                    $toEthFields($rDeadline['deadline_carbon'], 'perf_due'),
                     ['perf_due_time' => $perfTime]
                 );
             }
@@ -982,13 +965,13 @@ if (!function_exists('get_weekly_cycle_deadline')) {
      * @param mixed $submittedAt Optional datetime/timestamp to evaluate timing status against
      * @return array
      */
-    function get_weekly_cycle_deadline(string $year, string $month, int $perfWeek, $submittedAt = null, ?string $overrideDay = null, ?string $overrideTime = null): array
+    function get_weekly_cycle_deadline(string $year, string $month, int $perfWeek, $submittedAt = null, ?string $overrideDay = null, ?string $overrideTime = null, bool $ignoreCustom = false): array
     {
         $nextPeriod = get_next_planning_week($year, $month, $perfWeek);
         $planWeek = $nextPeriod['week'];
 
         // Check if custom month-week schedule is defined in System Settings
-        if ($overrideDay === null && $overrideTime === null) {
+        if (!$ignoreCustom && $overrideDay === null && $overrideTime === null) {
             $customEntry = get_week_schedule_entry($year, $month, $perfWeek);
             if ($customEntry && !empty($customEntry['perf_due_carbon'])) {
                 $deadlineCarbon = $customEntry['perf_due_carbon']->copy();
@@ -1055,9 +1038,10 @@ if (!function_exists('get_weekly_cycle_deadline')) {
             }
         }
 
-        // If the first Monday is Day 1, 2, or 3, that Monday occurred before Week 1 tasks were worked on.
-        // In that calendar case, Week 1 execution finishes on the next Monday (e.g. Day 8, 9, or 10).
-        if (isset($targetDays[0]) && $targetDays[0]['day'] <= 3) {
+        // If the first Monday falls in Days 1 to 6, fewer than 7 days of this month have elapsed
+        // (and that Monday is when Previous Month Week 5 Performance + New Month Week 1 Plan submit).
+        // Therefore Week 1 execution finishes on the following Monday (Days 8 to 13).
+        if (isset($targetDays[0]) && $targetDays[0]['day'] <= 6) {
             array_shift($targetDays);
         }
 
@@ -1136,10 +1120,10 @@ if (!function_exists('get_weekly_plan_deadline')) {
      * - Week 3 Plan is submitted with Week 2 Performance on Week 3 Monday 6:30 LT (12:30 PM).
      * - Week 1 Plan is due 7 days earlier on Week 1 Monday 6:30 LT (12:30 PM).
      */
-    function get_weekly_plan_deadline(string $year, string $month, int $planWeek, $submittedAt = null): array
+    function get_weekly_plan_deadline(string $year, string $month, int $planWeek, $submittedAt = null, bool $ignoreCustom = false): array
     {
         // Check if custom month-week schedule is defined in System Settings
-        $customEntry = get_week_schedule_entry($year, $month, $planWeek);
+        $customEntry = $ignoreCustom ? null : get_week_schedule_entry($year, $month, $planWeek);
         if ($customEntry && !empty($customEntry['plan_due_carbon'])) {
             $deadlineCarbon = $customEntry['plan_due_carbon']->copy();
             if ($submittedAt instanceof \DateTimeInterface) {
@@ -1177,10 +1161,10 @@ if (!function_exists('get_weekly_plan_deadline')) {
         $planTime = kaldis_setting('weekly_plan_deadline_time', kaldis_setting('weekly_deadline_time', '12:30'));
 
         if ($planWeek >= 2) {
-            return get_weekly_cycle_deadline($year, $month, $planWeek - 1, $submittedAt, $planDayName, $planTime);
+            return get_weekly_cycle_deadline($year, $month, $planWeek - 1, $submittedAt, $planDayName, $planTime, $ignoreCustom);
         }
 
-        $cycleOne = get_weekly_cycle_deadline($year, $month, 1, $submittedAt, $planDayName, $planTime);
+        $cycleOne = get_weekly_cycle_deadline($year, $month, 1, $submittedAt, $planDayName, $planTime, $ignoreCustom);
         $deadlineCarbon = $cycleOne['deadline_carbon']->copy()->subDays(7);
 
         if ($submittedAt instanceof \DateTimeInterface) {
