@@ -199,10 +199,27 @@ class MonthlyPerformanceController extends Controller
             abort(403, 'Unauthorized department.');
         }
 
-        // One-time binary governance rule for department heads; GM/SuperAdmin can always edit via updateResult
-        if (in_array($plan->performance_status, ['DONE', 'NOT_DONE']) && !$user->isGM() && !$user->isSuperAdmin()) {
-            $lockMsg = 'Plan performance evaluation is locked as ' . ($plan->performance_status === 'DONE' ? 'DONE' : 'NOT DONE') . ' and cannot be modified (one-time binary rule). Only General Management can modify it.';
-            return back()->with('error', $lockMsg);
+        $wasAlreadyEvaluated = in_array($plan->performance_status, ['DONE', 'PARTIAL', 'NOT_DONE'], true);
+        $isLimitedEdit = false;
+        $newEditCount = (int)($plan->perf_edit_count ?? 0);
+
+        if ($wasAlreadyEvaluated) {
+            $editCheck = kaldis_can_edit_item(
+                'monthly_performance',
+                $newEditCount,
+                $user,
+                (int)$plan->department_id,
+                $plan
+            );
+            if (!$editCheck['allowed']) {
+                return back()->with('error', $editCheck['reason']);
+            }
+            if (!$editCheck['unlimited'] && \Illuminate\Support\Facades\Schema::hasColumn('monthly_plans', 'perf_edit_count')) {
+                $isLimitedEdit = true;
+                $newEditCount++;
+                $plan->perf_edit_count = $newEditCount;
+                $editMax = $editCheck['max'];
+            }
         }
 
         $explanation = trim((string)($validated['not_done_explanation'] ?? ($validated['reason_explanation'] ?? '')));
@@ -224,25 +241,48 @@ class MonthlyPerformanceController extends Controller
 
         $this->syncMonthlyReportMetrics($plan->department_id, $plan->year, $plan->month);
 
+        $repeatNote = $isLimitedEdit ? " [Edit {$newEditCount}/{$editMax}]" : '';
         AuditLog::log(
             'EVALUATE_MONTHLY_PLAN',
             'performance',
-            "Monthly plan '{$plan->title}' ({$plan->month} {$plan->year}) evaluated as {$status}" . ($comment !== '' ? " (Output: {$comment})" : ''),
+            "Monthly plan '{$plan->title}' ({$plan->month} {$plan->year}) evaluated as {$status}" . ($comment !== '' ? " (Output: {$comment})" : '') . $repeatNote,
             $plan->id
         );
 
-        return back()->with('success', 'Monthly plan evaluated as ' . ($status === 'NOT_DONE' ? 'NOT DONE' : 'DONE') . '.');
+        return back()->with('success', 'Monthly plan evaluated as ' . ($status === 'NOT_DONE' ? 'NOT DONE' : 'DONE') . ($isLimitedEdit ? " (Edit {$newEditCount}/{$editMax} used)." : '.'));
     }
 
     public function updateResult(Request $request, $id)
     {
         $user = Auth::user();
-        if (!$user->isGM() && !$user->isSuperAdmin()) {
-            abort(403, 'Permission denied. Only General Management and Administrators can edit monthly performance evaluations.');
+        $plan = MonthlyPlan::findOrFail($id);
+
+        if (!$user->canAccessAllDepartments() && (int)$user->department_id !== (int)$plan->department_id) {
+            abort(403, 'Unauthorized department.');
         }
 
+        $wasAlreadyEvaluated = in_array($plan->performance_status, ['DONE', 'PARTIAL', 'NOT_DONE'], true);
+        $editCheck = kaldis_can_edit_item(
+            'monthly_performance',
+            (int)($plan->perf_edit_count ?? 0),
+            $user,
+            (int)$plan->department_id,
+            $plan
+        );
+
+        if (!$editCheck['allowed']) {
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $editCheck['reason']], $editCheck['has_permission'] ? 422 : 403);
+            }
+            if (!$editCheck['has_permission']) {
+                abort(403, $editCheck['reason']);
+            }
+            return back()->with('error', $editCheck['reason']);
+        }
+
+        $allowedStatuses = ($user->isGM() || $user->isSuperAdmin()) ? 'in:DONE,PARTIAL,NOT_DONE' : 'in:DONE,NOT_DONE';
         $validated = $request->validate([
-            'result' => 'required|in:DONE,PARTIAL,NOT_DONE',
+            'result' => "required|{$allowedStatuses}",
             'comment' => 'nullable|string',
             'not_done_explanation' => 'nullable|string',
             'reason_explanation' => 'nullable|string',
@@ -250,7 +290,6 @@ class MonthlyPerformanceController extends Controller
             'achievement_percentage' => 'nullable|integer|min:0|max:100',
         ]);
 
-        $plan = MonthlyPlan::findOrFail($id);
         $status = $validated['result'];
         $explanation = trim((string)($validated['not_done_explanation'] ?? ($validated['reason_explanation'] ?? '')));
 
@@ -279,6 +318,13 @@ class MonthlyPerformanceController extends Controller
             $pct = ($pct !== null && $pct !== '') ? (int)$pct : 50;
         }
 
+        $isLimitedRole = !$editCheck['unlimited'] && $wasAlreadyEvaluated;
+        $newEditCount = (int)($plan->perf_edit_count ?? 0);
+        if ($isLimitedRole && \Illuminate\Support\Facades\Schema::hasColumn('monthly_plans', 'perf_edit_count')) {
+            $newEditCount++;
+            $plan->perf_edit_count = $newEditCount;
+        }
+
         $plan->performance_status = $status;
         $plan->achievement_percentage = $pct;
         $plan->actual_result = ($status !== 'NOT_DONE' && $comment !== '') ? $comment : null;
@@ -290,16 +336,18 @@ class MonthlyPerformanceController extends Controller
 
         $this->syncMonthlyReportMetrics($plan->department_id, $plan->year, $plan->month);
 
-        $actorTitle = $user->isGM() ? 'General Manager' : 'Administrator';
-        $actorAction = $user->isGM() ? 'GM_UPDATE_MONTHLY_PERF_RESULT' : 'ADMIN_UPDATE_MONTHLY_PERF_RESULT';
+        $isExecutive = $user->isGM() || $user->isSuperAdmin();
+        $actorTitle = $user->isGM() ? 'General Manager' : ($user->isSuperAdmin() ? 'Administrator' : 'Department Head');
+        $actorAction = $user->isGM() ? 'GM_UPDATE_MONTHLY_PERF_RESULT' : ($user->isSuperAdmin() ? 'ADMIN_UPDATE_MONTHLY_PERF_RESULT' : 'DEPT_UPDATE_MONTHLY_PERF_RESULT');
+        $repeatNote = $isLimitedRole ? " [Edit {$newEditCount}/{$editCheck['max']}]" : '';
         AuditLog::log(
             $actorAction,
             'performance',
-            "{$actorTitle} {$user->name} updated monthly performance for '{$plan->title}' ({$plan->month} {$plan->year}) to {$status}" . ($status === 'NOT_DONE' ? " (Reason: {$explanation})" : ''),
+            "{$actorTitle} {$user->name} updated monthly performance for '{$plan->title}' ({$plan->month} {$plan->year}) to {$status}" . ($status === 'NOT_DONE' ? " (Reason: {$explanation})" : '') . $repeatNote,
             $plan->id
         );
 
-        if ($plan->department_id && ($previousStatus !== $status || $status === 'NOT_DONE')) {
+        if ($plan->department_id && $isExecutive && ($previousStatus !== $status || $status === 'NOT_DONE')) {
             $deptModel = Department::find($plan->department_id);
             $deptCode = $deptModel->department_code ?? "Dept #{$plan->department_id}";
             $statusDisplay = match ($status) {
@@ -330,7 +378,7 @@ class MonthlyPerformanceController extends Controller
             );
         }
 
-        return back()->with('success', "Monthly performance status for \"{$plan->title}\" updated to " . str_replace('_', ' ', $status) . " by {$actorTitle}.");
+        return back()->with('success', "Monthly performance status for \"{$plan->title}\" updated to " . str_replace('_', ' ', $status) . " by {$actorTitle}" . ($isLimitedRole ? " (Edit {$newEditCount}/{$editCheck['max']} used)." : '.'));
     }
 
     public function saveItemGmComment(Request $request, $id)

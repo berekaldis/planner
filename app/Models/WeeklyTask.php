@@ -26,6 +26,7 @@ class WeeklyTask extends Model
         'due_date',
         'dependency',
         'notes',
+        'edit_count',
         'gm_comment',
         'gm_comment_at',
         'gm_comment_by',
@@ -69,6 +70,7 @@ class WeeklyTask extends Model
     protected function casts(): array
     {
         return [
+            'edit_count' => 'integer',
             'gm_comment_at' => 'datetime',
             'approved_at' => 'datetime',
             'due_date' => 'date',

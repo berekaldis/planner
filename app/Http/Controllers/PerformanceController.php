@@ -229,43 +229,66 @@ class PerformanceController extends Controller
             abort(403, 'Unauthorized department.');
         }
 
-        // ONE-TIME BINARY EVALUATION ENFORCEMENT:
-        // Once evaluated as DONE or NOT_DONE, regular department heads cannot change or re-evaluate it.
+        // Re-evaluation check using Role Permissions Matrix & Maximum Repeat limit
         $existingResult = WeeklyTaskResult::where('weekly_task_id', $task->id)->first();
-        if ($existingResult && in_array($existingResult->result, ['DONE', 'NOT_DONE']) && !$user->isGM() && !$user->isSuperAdmin()) {
-            $lockMsg = 'Task evaluation is locked as ' . ($existingResult->result === 'DONE' ? 'DONE' : 'NOT DONE') . ' and cannot be modified (one-time binary rule).';
-            if ($request->wantsJson() || $request->ajax()) {
-                return response()->json(['success' => false, 'message' => $lockMsg], 422);
+        $wasAlreadyEvaluated = $existingResult && in_array($existingResult->result, ['DONE', 'NOT_DONE'], true);
+        $isLimitedEdit = false;
+        $newEditCount = (int)($existingResult->edit_count ?? 0);
+        $editMax = 0;
+
+        if ($wasAlreadyEvaluated) {
+            $editCheck = kaldis_can_edit_item(
+                'weekly_performance',
+                $newEditCount,
+                $user,
+                (int)$task->department_id,
+                $existingResult
+            );
+            if (!$editCheck['allowed']) {
+                if ($request->wantsJson() || $request->ajax()) {
+                    return response()->json(['success' => false, 'message' => $editCheck['reason']], $editCheck['has_permission'] ? 422 : 403);
+                }
+                return back()->with('error', $editCheck['reason']);
             }
-            return back()->with('error', $lockMsg);
+            if (!$editCheck['unlimited'] && \Illuminate\Support\Facades\Schema::hasColumn('weekly_task_results', 'edit_count')) {
+                $isLimitedEdit = true;
+                $newEditCount++;
+                $editMax = $editCheck['max'];
+            }
         }
 
         $explanation = $validated['not_done_explanation'] ?? ($validated['reason_explanation'] ?? null);
         $deadline = $validated['expected_completion_date'] ?? ($validated['next_action_deadline'] ?? null);
         $comment = $validated['comment'] ?? ($validated['actual_output'] ?? null);
 
+        $resultPayload = [
+            'department_id' => $task->department_id,
+            'year' => $task->year,
+            'month' => $task->month,
+            'week_number' => $task->week_number,
+            'result' => $status,
+            'completed_at' => now(),
+            'completed_by' => $user->id,
+            'comment' => $status === 'DONE' ? $comment : null,
+            'not_done_reason_id' => null,
+            'not_done_explanation' => $status === 'NOT_DONE' ? $explanation : null,
+            'next_action' => $status === 'NOT_DONE' ? ($validated['next_action'] ?? null) : null,
+            'expected_completion_date' => $status === 'NOT_DONE' ? $deadline : null,
+        ];
+        if ($isLimitedEdit) {
+            $resultPayload['edit_count'] = $newEditCount;
+        }
+
         $result = WeeklyTaskResult::updateOrCreate(
             ['weekly_task_id' => $task->id],
-            [
-                'department_id' => $task->department_id,
-                'year' => $task->year,
-                'month' => $task->month,
-                'week_number' => $task->week_number,
-                'result' => $status,
-                'completed_at' => now(),
-                'completed_by' => $user->id,
-                'comment' => $status === 'DONE' ? $comment : null,
-                'not_done_reason_id' => null,
-                'not_done_explanation' => $status === 'NOT_DONE' ? $explanation : null,
-                'next_action' => $status === 'NOT_DONE' ? ($validated['next_action'] ?? null) : null,
-                'expected_completion_date' => $status === 'NOT_DONE' ? $deadline : null,
-            ]
+            $resultPayload
         );
 
+        $repeatNote = $isLimitedEdit ? " [Edit {$newEditCount}/{$editMax}]" : '';
         AuditLog::log(
             'EVALUATE_TASK',
             'performance',
-            "Task '{$task->task_title}' evaluated as {$status}" . (!empty($comment) ? " (Comment: {$comment})" : ""),
+            "Task '{$task->task_title}' evaluated as {$status}" . (!empty($comment) ? " (Comment: {$comment})" : '') . $repeatNote,
             $task->id
         );
 
@@ -305,23 +328,21 @@ class PerformanceController extends Controller
             $existingReport->save();
         }
 
+        $msg = "Task evaluated as " . ($status === 'NOT_DONE' ? 'NOT DONE' : 'DONE') . ($isLimitedEdit ? " (Edit {$newEditCount}/{$editMax} used)." : '.');
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
                 'status' => $status,
-                'message' => "Task status saved as {$status}.",
+                'message' => $msg,
             ]);
         }
 
-        return back()->with('success', "Task evaluated as " . ($status === 'NOT_DONE' ? 'NOT DONE' : 'DONE') . ".");
+        return back()->with('success', $msg);
     }
 
     public function updateResult(Request $request, $id)
     {
         $user = Auth::user();
-        if (!$user->isGM() && !$user->isSuperAdmin()) {
-            abort(403, 'Permission denied. Only General Management and Administrators can edit performance evaluations.');
-        }
 
         $validated = $request->validate([
             'weekly_task_id' => 'nullable|exists:weekly_tasks,id',
@@ -341,6 +362,33 @@ class PerformanceController extends Controller
         }
         if (!$taskResult) {
             $taskResult = WeeklyTaskResult::find($id) ?: WeeklyTaskResult::where('weekly_task_id', $id)->first();
+        }
+
+        $targetTask = null;
+        if ($taskResult) {
+            $targetTask = WeeklyTask::find($taskResult->weekly_task_id);
+        } else {
+            $targetTask = WeeklyTask::findOrFail($validated['weekly_task_id'] ?? $id);
+        }
+
+        $deptId = (int)($taskResult->department_id ?? $targetTask->department_id);
+        $wasAlreadyEvaluated = $taskResult && in_array($taskResult->result, ['DONE', 'NOT_DONE'], true);
+        $editCheck = kaldis_can_edit_item(
+            'weekly_performance',
+            (int)($taskResult->edit_count ?? 0),
+            $user,
+            $deptId,
+            $taskResult
+        );
+
+        if (!$editCheck['allowed']) {
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $editCheck['reason']], $editCheck['has_permission'] ? 422 : 403);
+            }
+            if (!$editCheck['has_permission']) {
+                abort(403, $editCheck['reason']);
+            }
+            return back()->with('error', $editCheck['reason']);
         }
 
         $status = $validated['result'];
@@ -363,8 +411,7 @@ class PerformanceController extends Controller
         $previousStatus = $taskResult ? $taskResult->result : null;
 
         if (!$taskResult) {
-            $taskId = $validated['weekly_task_id'] ?? $id;
-            $task = WeeklyTask::findOrFail($taskId);
+            $task = $targetTask;
             $taskResult = new WeeklyTaskResult();
             $taskResult->weekly_task_id = $task->id;
             $taskResult->department_id = $task->department_id;
@@ -372,6 +419,13 @@ class PerformanceController extends Controller
             $taskResult->month = $task->month;
             $taskResult->week_number = $task->week_number;
             $taskResult->completed_by = $user->id;
+        }
+
+        $isLimitedRole = !$editCheck['unlimited'] && $wasAlreadyEvaluated;
+        $newEditCount = (int)($taskResult->edit_count ?? 0);
+        if ($isLimitedRole && \Illuminate\Support\Facades\Schema::hasColumn('weekly_task_results', 'edit_count')) {
+            $newEditCount++;
+            $taskResult->edit_count = $newEditCount;
         }
 
         $taskResult->result = $status;
@@ -420,16 +474,18 @@ class PerformanceController extends Controller
             $report->save();
         }
 
-        $actorTitle = $user->isGM() ? 'General Manager' : 'Administrator';
-        $actorAction = $user->isGM() ? 'GM_UPDATE_PERFORMANCE_RESULT' : 'ADMIN_UPDATE_PERFORMANCE_RESULT';
+        $isExecutive = $user->isGM() || $user->isSuperAdmin();
+        $actorTitle = $user->isGM() ? 'General Manager' : ($user->isSuperAdmin() ? 'Administrator' : 'Department Head');
+        $actorAction = $user->isGM() ? 'GM_UPDATE_PERFORMANCE_RESULT' : ($user->isSuperAdmin() ? 'ADMIN_UPDATE_PERFORMANCE_RESULT' : 'DEPT_UPDATE_PERFORMANCE_RESULT');
+        $repeatNote = $isLimitedRole ? " [Edit {$newEditCount}/{$editCheck['max']}]" : '';
         AuditLog::log(
             $actorAction,
             'performance',
-            "{$actorTitle} {$user->name} updated performance evaluation for task #{$taskResult->weekly_task_id} to {$status}" . ($status === 'NOT_DONE' ? " (Reason: {$explanation})" : ''),
+            "{$actorTitle} {$user->name} updated performance evaluation for task #{$taskResult->weekly_task_id} to {$status}" . ($status === 'NOT_DONE' ? " (Reason: {$explanation})" : '') . $repeatNote,
             $taskResult->id
         );
 
-        if ($taskResult->department_id && ($previousStatus !== $status || $status === 'NOT_DONE')) {
+        if ($taskResult->department_id && $isExecutive && ($previousStatus !== $status || $status === 'NOT_DONE')) {
             $taskModel = $taskResult->task ?: WeeklyTask::find($taskResult->weekly_task_id);
             $deptModel = Department::find($taskResult->department_id);
             $deptCode = $deptModel->department_code ?? "Dept #{$taskResult->department_id}";
@@ -459,15 +515,16 @@ class PerformanceController extends Controller
             );
         }
 
+        $successMsg = "Performance evaluation for task #{$taskResult->weekly_task_id} successfully updated by {$actorTitle}" . ($isLimitedRole ? " (Edit {$newEditCount}/{$editCheck['max']} used)." : '.');
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
                 'status' => $status,
-                'message' => "Performance evaluation for task #{$taskResult->weekly_task_id} updated by {$actorTitle}.",
+                'message' => $successMsg,
             ]);
         }
 
-        return back()->with('success', "Performance evaluation for task #{$taskResult->weekly_task_id} successfully updated by {$actorTitle}.");
+        return back()->with('success', $successMsg);
     }
 
     public function saveAchievement(Request $request)

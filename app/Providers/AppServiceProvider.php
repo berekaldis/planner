@@ -532,6 +532,38 @@ class AppServiceProvider extends ServiceProvider
                 }
                 Cache::forever('schema_monthly_reports_v1', true);
             }
+
+            // Auto-heal edit repeat counters for Monthly/Weekly Plans & Performance
+            if (!Cache::has('schema_edit_repeat_counts_v1')) {
+                if (Schema::hasTable('monthly_plans')) {
+                    if (!Schema::hasColumn('monthly_plans', 'plan_edit_count')) {
+                        DB::statement("ALTER TABLE `monthly_plans` ADD COLUMN `plan_edit_count` INT UNSIGNED NOT NULL DEFAULT 0 AFTER `notes`");
+                    }
+                    if (!Schema::hasColumn('monthly_plans', 'perf_edit_count')) {
+                        DB::statement("ALTER TABLE `monthly_plans` ADD COLUMN `perf_edit_count` INT UNSIGNED NOT NULL DEFAULT 0 AFTER `completion_notes`");
+                    }
+                }
+                if (Schema::hasTable('weekly_tasks') && !Schema::hasColumn('weekly_tasks', 'edit_count')) {
+                    DB::statement("ALTER TABLE `weekly_tasks` ADD COLUMN `edit_count` INT UNSIGNED NOT NULL DEFAULT 0 AFTER `notes`");
+                }
+                if (Schema::hasTable('weekly_task_results') && !Schema::hasColumn('weekly_task_results', 'edit_count')) {
+                    DB::statement("ALTER TABLE `weekly_task_results` ADD COLUMN `edit_count` INT UNSIGNED NOT NULL DEFAULT 0 AFTER `attachment`");
+                }
+                if (Schema::hasTable('system_settings')) {
+                    $defaultRepeatSettings = [
+                        'max_edit_repeat_monthly_plan' => ['2', 'Maximum times Dept Head can edit a Monthly Plan (-1 = unlimited)'],
+                        'max_edit_repeat_weekly_plan' => ['2', 'Maximum times Dept Head can edit a Weekly Plan task (-1 = unlimited)'],
+                        'max_edit_repeat_monthly_performance' => ['2', 'Maximum times Dept Head can edit a Monthly Performance evaluation (-1 = unlimited)'],
+                        'max_edit_repeat_weekly_performance' => ['2', 'Maximum times Dept Head can edit a Weekly Performance evaluation (-1 = unlimited)'],
+                    ];
+                    foreach ($defaultRepeatSettings as $sKey => [$sVal, $sDesc]) {
+                        if (!\App\Models\SystemSetting::where('setting_key', $sKey)->exists()) {
+                            \App\Models\SystemSetting::set($sKey, $sVal, 'POLICY', $sDesc);
+                        }
+                    }
+                }
+                Cache::forever('schema_edit_repeat_counts_v1', true);
+            }
         } catch (\Throwable $e) {
             // Graceful fallback if database connection or migration is not yet initialized
         }

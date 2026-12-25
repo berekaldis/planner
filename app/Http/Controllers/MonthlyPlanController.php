@@ -490,9 +490,19 @@ class MonthlyPlanController extends Controller
         $user = Auth::user();
         $plan = MonthlyPlan::findOrFail($id);
 
-        $canEdit = $user->isSuperAdmin() || ($user->isGM() && ($plan->plan_type === 'GM_ADDED' || (int)$plan->created_by === (int)$user->id));
-        if (!$canEdit) {
-            abort(403, 'Permission denied. Only Administrators or GM (for GM Added plans) can edit plans.');
+        $editCheck = kaldis_can_edit_item(
+            'monthly_plan',
+            (int)($plan->plan_edit_count ?? 0),
+            $user,
+            (int)$plan->department_id,
+            $plan
+        );
+
+        if (!$editCheck['allowed']) {
+            if (!$editCheck['has_permission']) {
+                abort(403, $editCheck['reason']);
+            }
+            return back()->with('error', $editCheck['reason']);
         }
 
         $validated = $request->validate([
@@ -507,6 +517,15 @@ class MonthlyPlanController extends Controller
             'responsible_person' => 'nullable|string|max:100',
             'description' => 'nullable|string',
         ]);
+
+        if ($validated['plan_type'] === 'GM_ADDED' && !$user->isGM() && !$user->isSuperAdmin()) {
+            abort(403, 'Only General Management or Administrators can assign GM Added plans.');
+        }
+
+        $isStrategyMandatory = kaldis_setting('strategy_field_mandatory', 'true') === 'true';
+        if ($validated['plan_type'] === 'STRATEGY' && $isStrategyMandatory && empty($validated['annual_goal_id'] ?? $plan->annual_goal_id)) {
+            return back()->withErrors(['annual_goal_id' => 'Strategy plans must be linked to an Annual Strategy Goal.'])->withInput();
+        }
 
         $title = $validated['title'] ?? ($validated['plan_title'] ?? $plan->title);
         $target = $validated['monthly_target'] ?? ($validated['target_description'] ?? $plan->monthly_target);
@@ -526,17 +545,26 @@ class MonthlyPlanController extends Controller
             $plan->description = $validated['description'];
         }
 
+        $isLimitedRole = !$editCheck['unlimited'];
+        $newEditCount = (int)($plan->plan_edit_count ?? 0);
+        if ($isLimitedRole && \Illuminate\Support\Facades\Schema::hasColumn('monthly_plans', 'plan_edit_count')) {
+            $newEditCount++;
+            $plan->plan_edit_count = $newEditCount;
+        }
+
         $plan->save();
 
-        $actorTitle = $user->isGM() ? 'GM' : 'Admin';
+        $actorTitle = $user->isGM() ? 'GM' : ($user->isSuperAdmin() ? 'Admin' : 'Dept Head');
+        $auditAction = $user->isGM() ? 'GM_UPDATE_MONTHLY_PLAN' : ($user->isSuperAdmin() ? 'ADMIN_UPDATE_MONTHLY_PLAN' : 'DEPT_UPDATE_MONTHLY_PLAN');
+        $repeatNote = $isLimitedRole ? " [Edit {$newEditCount}/{$editCheck['max']}]" : '';
         AuditLog::log(
-            $user->isGM() ? 'GM_UPDATE_MONTHLY_PLAN' : 'ADMIN_UPDATE_MONTHLY_PLAN',
+            $auditAction,
             'monthly_plans',
-            "{$actorTitle} {$user->name} updated monthly plan #{$plan->id} '{$plan->title}' (Dept: {$plan->department_id})",
+            "{$actorTitle} {$user->name} updated monthly plan #{$plan->id} '{$plan->title}' (Dept: {$plan->department_id}){$repeatNote}",
             $plan->id
         );
 
-        return back()->with('success', "Monthly plan #{$plan->id} updated successfully.");
+        return back()->with('success', "Monthly plan #{$plan->id} updated successfully" . ($isLimitedRole ? " (Edit {$newEditCount}/{$editCheck['max']} used)." : '.'));
     }
 
     public function destroy($id)

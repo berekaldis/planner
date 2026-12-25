@@ -23,6 +23,7 @@ class MonthlyPlan extends Model
         'dependency',
         'responsible_person',
         'notes',
+        'plan_edit_count',
         'gm_comment',
         'gm_comment_at',
         'gm_comment_by',
@@ -30,6 +31,7 @@ class MonthlyPlan extends Model
         'actual_result',
         'achievement_percentage',
         'completion_notes',
+        'perf_edit_count',
         'approval_status',
         'decline_reason',
         'approved_by',
@@ -53,6 +55,8 @@ class MonthlyPlan extends Model
         return [
             'target_percentage' => 'decimal:2',
             'achievement_percentage' => 'integer',
+            'plan_edit_count' => 'integer',
+            'perf_edit_count' => 'integer',
             'gm_comment_at' => 'datetime',
             'approved_at' => 'datetime',
         ];

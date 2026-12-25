@@ -643,6 +643,18 @@ class AdminController extends Controller
             $inputs['monthly_deadline_day'] = $inputs['monthly_plan_deadline_day'];
         }
 
+        foreach ([
+            'max_edit_repeat_monthly_plan',
+            'max_edit_repeat_weekly_plan',
+            'max_edit_repeat_monthly_performance',
+            'max_edit_repeat_weekly_performance',
+        ] as $repeatKey) {
+            if (array_key_exists($repeatKey, $inputs)) {
+                $v = (int)$inputs[$repeatKey];
+                $inputs[$repeatKey] = (string)($v < 0 ? -1 : min(100, $v));
+            }
+        }
+
         foreach ($inputs as $key => $val) {
             if ($key !== 'permissions') {
                 if (is_array($val)) {

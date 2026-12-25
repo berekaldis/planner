@@ -430,7 +430,10 @@
                         </td>
                         <td class="text-end">
                             <div class="d-inline-flex align-items-center gap-1">
-                                @if(auth()->user()->isSuperAdmin() || (auth()->user()->isGM() && ($task->plan_type === 'GM_ADDED' || $task->task_type === 'GM_ADDED' || (int)$task->created_by === (int)auth()->id())))
+                                @php
+                                    $taskEditCheck = kaldis_can_edit_item('weekly_plan', (int)($task->edit_count ?? 0), auth()->user(), (int)$task->department_id, $task);
+                                @endphp
+                                @if($taskEditCheck['allowed'])
                                     <button type="button" class="btn btn-xs btn-outline-primary py-0.5 px-1.5" 
                                             onclick="openEditWeeklyTaskModal({{ json_encode([
                                                 'id' => $task->id,
@@ -443,10 +446,17 @@
                                                 'responsible_person' => $task->responsible_person,
                                                 'due_date' => $task->due_date ? (\Carbon\Carbon::parse($task->due_date)->format('Y-m-d')) : '',
                                                 'description' => $task->task_description,
+                                                'edit_used' => $taskEditCheck['used'],
+                                                'edit_max' => $taskEditCheck['max'],
+                                                'edit_unlimited' => $taskEditCheck['unlimited'],
                                             ]) }})" 
-                                            title="Edit Task Plan">
-                                        <i class="fas fa-edit"></i>
+                                            title="{{ $taskEditCheck['unlimited'] ? 'Edit Task Plan' : 'Edit Task Plan (' . $taskEditCheck['remaining'] . ' of ' . $taskEditCheck['max'] . ' edits left)' }}">
+                                        <i class="fas fa-edit"></i>@if(!$taskEditCheck['unlimited'])<span class="ms-0.5" style="font-size:0.65rem;">{{ $taskEditCheck['remaining'] }}/{{ $taskEditCheck['max'] }}</span>@endif
                                     </button>
+                                @elseif($taskEditCheck['limit_reached'])
+                                    <span class="badge bg-light text-secondary border py-1 px-1.5" title="{{ $taskEditCheck['reason'] }}">
+                                        <i class="fas fa-lock me-0.5"></i>{{ $taskEditCheck['used'] }}/{{ $taskEditCheck['max'] }}
+                                    </span>
                                 @endif
                                 @if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
                                     <button type="button" class="btn btn-xs btn-outline-warning py-0.5 px-1.5" 
@@ -900,8 +910,8 @@
     </div>
 </div>
 
-@if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
-<!-- Modal: Admin/GM Edit Weekly Task -->
+@if(auth()->user()->hasPermission('edit_weekly_plans'))
+<!-- Modal: Edit Weekly Task -->
 <div class="modal fade" id="editWeeklyTaskModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg">
         <div class="modal-content border-0 shadow">
@@ -917,7 +927,9 @@
                 <div class="modal-body p-4">
                     <div class="alert alert-info py-2 px-3 small mb-3 border-0">
                         <i class="fas fa-shield-halved me-1"></i>
-                        <strong>{{ auth()->user()->isSuperAdmin() ? 'Administrator Permission' : 'GM Permission' }}:</strong> Modify weekly task details, parent monthly plan links, targets, or responsible owners.
+                        <strong>{{ auth()->user()->isSuperAdmin() ? 'Administrator Permission' : (auth()->user()->isGM() ? 'GM Permission' : 'Edit Permission') }}:</strong>
+                        Modify weekly task details, parent monthly plan links, targets, or responsible owners.
+                        <span id="editWeeklyRepeatNotice" class="fw-semibold text-primary ms-1"></span>
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-bold text-secondary text-uppercase">Task Title <span class="text-danger">*</span></label>
@@ -929,7 +941,9 @@
                             <select name="plan_type" id="editTaskPlanType" class="form-select">
                                 <option value="OPERATIONAL">OPERATIONAL</option>
                                 <option value="STRATEGY">STRATEGY</option>
-                                <option value="GM_ADDED">GM ADDED</option>
+                                @if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
+                                    <option value="GM_ADDED">GM ADDED</option>
+                                @endif
                             </select>
                         </div>
                         <div class="col-md-6">
@@ -1088,6 +1102,12 @@
         document.getElementById('editTaskResponsible').value = data.responsible_person || '';
         document.getElementById('editTaskDueDate').value = data.due_date || '';
         document.getElementById('editTaskDescription').value = data.description || '';
+        const noticeEl = document.getElementById('editWeeklyRepeatNotice');
+        if (noticeEl) {
+            noticeEl.textContent = (!data.edit_unlimited && data.edit_max >= 0)
+                ? `(Edits used: ${data.edit_used || 0}/${data.edit_max})`
+                : '';
+        }
         const modal = new bootstrap.Modal(document.getElementById('editWeeklyTaskModal'));
         modal.show();
     }

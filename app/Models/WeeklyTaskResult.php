@@ -23,6 +23,7 @@ class WeeklyTaskResult extends Model
         'next_action',
         'expected_completion_date',
         'attachment',
+        'edit_count',
         'gm_comment',
         'gm_comment_at',
         'gm_comment_by',
@@ -31,6 +32,7 @@ class WeeklyTaskResult extends Model
     protected function casts(): array
     {
         return [
+            'edit_count' => 'integer',
             'completed_at' => 'datetime',
             'expected_completion_date' => 'date',
             'gm_comment_at' => 'datetime',

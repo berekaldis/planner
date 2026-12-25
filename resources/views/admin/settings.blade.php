@@ -424,6 +424,70 @@
                                     </div>
                                 </div>
 
+                                <!-- Policy 5: Maximum Edit Repeats per Category -->
+                                @php
+                                    $maxRepeatMonthlyPlan = kaldis_max_edit_repeats('monthly_plan');
+                                    $maxRepeatWeeklyPlan = kaldis_max_edit_repeats('weekly_plan');
+                                    $maxRepeatMonthlyPerf = kaldis_max_edit_repeats('monthly_performance');
+                                    $maxRepeatWeeklyPerf = kaldis_max_edit_repeats('weekly_performance');
+                                    $repeatOptions = [
+                                        0 => '0 (Locked / No Edits)',
+                                        1 => '1 Repeat',
+                                        2 => '2 Repeats',
+                                        3 => '3 Repeats',
+                                        4 => '4 Repeats',
+                                        5 => '5 Repeats',
+                                        10 => '10 Repeats',
+                                        -1 => 'Unlimited',
+                                    ];
+                                @endphp
+                                <div class="p-3 rounded-3 border border-info bg-info bg-opacity-10">
+                                    <div class="d-flex align-items-center justify-content-between mb-1.5">
+                                        <label class="fw-bold text-dark small text-uppercase mb-0">
+                                            <i class="fas fa-repeat text-info me-1.5"></i>
+                                            Maximum Edit Repeats (Per Item)
+                                        </label>
+                                        <span class="badge bg-info text-dark fw-bold">Per Category</span>
+                                    </div>
+                                    <p class="text-muted small mb-2.5">
+                                        Limits how many times non-GM/non-Admin roles (e.g., Department Heads) can edit each item when their <strong>Edit</strong> permission is enabled in Role Permissions Matrix. Super Admin &amp; GM have unlimited edits.
+                                    </p>
+                                    <div class="row g-2">
+                                        <div class="col-6">
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Monthly Plan</label>
+                                            <select name="max_edit_repeat_monthly_plan" class="form-select form-select-sm">
+                                                @foreach($repeatOptions as $rVal => $rLabel)
+                                                    <option value="{{ $rVal }}" {{ $maxRepeatMonthlyPlan === $rVal ? 'selected' : '' }}>{{ $rLabel }}</option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+                                        <div class="col-6">
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Weekly Plan</label>
+                                            <select name="max_edit_repeat_weekly_plan" class="form-select form-select-sm">
+                                                @foreach($repeatOptions as $rVal => $rLabel)
+                                                    <option value="{{ $rVal }}" {{ $maxRepeatWeeklyPlan === $rVal ? 'selected' : '' }}>{{ $rLabel }}</option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+                                        <div class="col-6">
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Monthly Performance</label>
+                                            <select name="max_edit_repeat_monthly_performance" class="form-select form-select-sm">
+                                                @foreach($repeatOptions as $rVal => $rLabel)
+                                                    <option value="{{ $rVal }}" {{ $maxRepeatMonthlyPerf === $rVal ? 'selected' : '' }}>{{ $rLabel }}</option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+                                        <div class="col-6">
+                                            <label class="form-label small fw-semibold text-secondary mb-1">Weekly Performance</label>
+                                            <select name="max_edit_repeat_weekly_performance" class="form-select form-select-sm">
+                                                @foreach($repeatOptions as $rVal => $rLabel)
+                                                    <option value="{{ $rVal }}" {{ $maxRepeatWeeklyPerf === $rVal ? 'selected' : '' }}>{{ $rLabel }}</option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+
                             </div>
                         </div>
                     </div>

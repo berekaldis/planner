@@ -654,9 +654,19 @@ class WeeklyPlanController extends Controller
         $user = Auth::user();
         $task = WeeklyTask::findOrFail($id);
 
-        $canEdit = $user->isSuperAdmin() || ($user->isGM() && ($task->plan_type === 'GM_ADDED' || $task->task_type === 'GM_ADDED' || (int)$task->created_by === (int)$user->id));
-        if (!$canEdit) {
-            abort(403, 'Permission denied. Only Administrators or GM (for GM Added tasks) can edit plans.');
+        $editCheck = kaldis_can_edit_item(
+            'weekly_plan',
+            (int)($task->edit_count ?? 0),
+            $user,
+            (int)$task->department_id,
+            $task
+        );
+
+        if (!$editCheck['allowed']) {
+            if (!$editCheck['has_permission']) {
+                abort(403, $editCheck['reason']);
+            }
+            return back()->with('error', $editCheck['reason']);
         }
 
         $validated = $request->validate([
@@ -671,6 +681,10 @@ class WeeklyPlanController extends Controller
             'monthly_plan_id' => 'nullable|exists:monthly_plans,id',
             'task_description' => 'nullable|string',
         ]);
+
+        if ((($validated['plan_type'] ?? null) === 'GM_ADDED' || ($validated['task_type'] ?? null) === 'GM_ADDED') && !$user->isGM() && !$user->isSuperAdmin()) {
+            abort(403, 'Only General Management or Administrators can assign GM Added tasks.');
+        }
 
         $task->task_title = $validated['task_title'];
         $task->expected_result = $validated['definition_of_done'] ?? ($validated['expected_result'] ?? $task->expected_result);
@@ -704,17 +718,26 @@ class WeeklyPlanController extends Controller
             $task->task_description = $validated['task_description'];
         }
 
+        $isLimitedRole = !$editCheck['unlimited'];
+        $newEditCount = (int)($task->edit_count ?? 0);
+        if ($isLimitedRole && \Illuminate\Support\Facades\Schema::hasColumn('weekly_tasks', 'edit_count')) {
+            $newEditCount++;
+            $task->edit_count = $newEditCount;
+        }
+
         $task->save();
 
-        $actorTitle = $user->isGM() ? 'GM' : 'Admin';
+        $actorTitle = $user->isGM() ? 'GM' : ($user->isSuperAdmin() ? 'Admin' : 'Dept Head');
+        $auditAction = $user->isGM() ? 'GM_UPDATE_WEEKLY_TASK' : ($user->isSuperAdmin() ? 'ADMIN_UPDATE_WEEKLY_TASK' : 'DEPT_UPDATE_WEEKLY_TASK');
+        $repeatNote = $isLimitedRole ? " [Edit {$newEditCount}/{$editCheck['max']}]" : '';
         AuditLog::log(
-            $user->isGM() ? 'GM_UPDATE_WEEKLY_TASK' : 'ADMIN_UPDATE_WEEKLY_TASK',
+            $auditAction,
             'weekly_plans',
-            "{$actorTitle} {$user->name} updated weekly task #{$task->id} '{$task->task_title}' (Dept: {$task->department_id})",
+            "{$actorTitle} {$user->name} updated weekly task #{$task->id} '{$task->task_title}' (Dept: {$task->department_id}){$repeatNote}",
             $task->id
         );
 
-        return back()->with('success', "Weekly task #{$task->id} updated successfully.");
+        return back()->with('success', "Weekly task #{$task->id} updated successfully" . ($isLimitedRole ? " (Edit {$newEditCount}/{$editCheck['max']} used)." : '.'));
     }
 
     public function destroyTask($id)

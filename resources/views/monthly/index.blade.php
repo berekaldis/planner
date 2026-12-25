@@ -346,7 +346,10 @@
                         </td>
                         <td class="text-end">
                             <div class="d-inline-flex align-items-center gap-1">
-                                @if(auth()->user()->isSuperAdmin() || (auth()->user()->isGM() && ($plan->plan_type === 'GM_ADDED' || $plan->created_by === auth()->id())))
+                                @php
+                                    $planEditCheck = kaldis_can_edit_item('monthly_plan', (int)($plan->plan_edit_count ?? 0), auth()->user(), (int)$plan->department_id, $plan);
+                                @endphp
+                                @if($planEditCheck['allowed'])
                                     <button type="button" class="btn btn-xs btn-outline-primary py-0.5 px-1.5" 
                                             onclick="openEditMonthlyPlanModal({{ json_encode([
                                                 'id' => $plan->id,
@@ -358,10 +361,17 @@
                                                 'priority' => $plan->priority,
                                                 'responsible_person' => $plan->responsible_person,
                                                 'description' => $plan->description,
+                                                'edit_used' => $planEditCheck['used'],
+                                                'edit_max' => $planEditCheck['max'],
+                                                'edit_unlimited' => $planEditCheck['unlimited'],
                                             ]) }})" 
-                                            title="Edit Monthly Plan">
-                                        <i class="fas fa-edit"></i>
+                                            title="{{ $planEditCheck['unlimited'] ? 'Edit Monthly Plan' : 'Edit Monthly Plan (' . $planEditCheck['remaining'] . ' of ' . $planEditCheck['max'] . ' edits left)' }}">
+                                        <i class="fas fa-edit"></i>@if(!$planEditCheck['unlimited'])<span class="ms-0.5" style="font-size:0.65rem;">{{ $planEditCheck['remaining'] }}/{{ $planEditCheck['max'] }}</span>@endif
                                     </button>
+                                @elseif($planEditCheck['limit_reached'])
+                                    <span class="badge bg-light text-secondary border py-1 px-1.5" title="{{ $planEditCheck['reason'] }}">
+                                        <i class="fas fa-lock me-0.5"></i>{{ $planEditCheck['used'] }}/{{ $planEditCheck['max'] }}
+                                    </span>
                                 @endif
                                 @if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
                                     <button type="button" class="btn btn-xs btn-outline-warning py-0.5 px-1.5" 
@@ -753,8 +763,8 @@
     </div>
 </div>
 
-@if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
-<!-- Modal: Admin/GM Edit Monthly Plan -->
+@if(auth()->user()->hasPermission('edit_monthly_plans'))
+<!-- Modal: Edit Monthly Plan -->
 <div class="modal fade" id="editMonthlyPlanModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg">
         <div class="modal-content border-0 shadow">
@@ -770,7 +780,9 @@
                 <div class="modal-body p-4">
                     <div class="alert alert-info py-2 px-3 small mb-3 border-0">
                         <i class="fas fa-shield-halved me-1"></i>
-                        <strong>{{ auth()->user()->isSuperAdmin() ? 'Administrator Permission' : 'GM Permission' }}:</strong> Modify monthly plan titles, targets, strategic linkages, and definitions of done.
+                        <strong>{{ auth()->user()->isSuperAdmin() ? 'Administrator Permission' : (auth()->user()->isGM() ? 'GM Permission' : 'Edit Permission') }}:</strong>
+                        Modify monthly plan titles, targets, strategic linkages, and definitions of done.
+                        <span id="editMonthlyRepeatNotice" class="fw-semibold text-primary ms-1"></span>
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-bold text-secondary text-uppercase">Plan Title <span class="text-danger">*</span></label>
@@ -782,7 +794,9 @@
                             <select name="plan_type" id="editPlanType" class="form-select" onchange="toggleEditPlanType(this.value)">
                                 <option value="OPERATIONAL">OPERATIONAL</option>
                                 <option value="STRATEGY">STRATEGY</option>
-                                <option value="GM_ADDED">GM ADDED</option>
+                                @if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
+                                    <option value="GM_ADDED">GM ADDED</option>
+                                @endif
                             </select>
                         </div>
                         <div class="col-md-6">
@@ -954,6 +968,12 @@
         document.getElementById('editPlanDod').value = data.definition_of_done || '';
         document.getElementById('editPlanResponsible').value = data.responsible_person || '';
         document.getElementById('editPlanDescription').value = data.description || '';
+        const noticeEl = document.getElementById('editMonthlyRepeatNotice');
+        if (noticeEl) {
+            noticeEl.textContent = (!data.edit_unlimited && data.edit_max >= 0)
+                ? `(Edits used: ${data.edit_used || 0}/${data.edit_max})`
+                : '';
+        }
         toggleEditPlanType(data.plan_type || 'OPERATIONAL');
         const modal = new bootstrap.Modal(document.getElementById('editMonthlyPlanModal'));
         modal.show();

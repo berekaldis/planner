@@ -419,6 +419,11 @@
 
                                 <td class="text-end">
                                     <div class="d-flex flex-column align-items-end gap-1">
+                                        @php
+                                            $perfEditCheck = $isEvaluated
+                                                ? kaldis_can_edit_item('monthly_performance', (int)($plan->perf_edit_count ?? 0), auth()->user(), (int)$plan->department_id, $plan)
+                                                : null;
+                                        @endphp
                                         @if(!$isEvaluated)
                                             <div class="btn-group btn-group-sm">
                                                 <button type="button" class="btn btn-success btn-sm" data-bs-toggle="modal" data-bs-target="#doneMonthlyModal" onclick='setupDoneMonthlyModal(@json($plan->id), @json($plan->title))'>
@@ -428,13 +433,13 @@
                                                     <i class="fas fa-times me-1"></i> Not Done
                                                 </button>
                                             </div>
-                                        @else
-                                            <span class="badge bg-light text-secondary border" title="Locked after evaluation for Department Heads">
-                                                <i class="fas fa-lock me-1"></i> Locked
+                                        @elseif(!$perfEditCheck || !$perfEditCheck['allowed'])
+                                            <span class="badge bg-light text-secondary border" title="{{ $perfEditCheck['reason'] ?? 'Locked after evaluation' }}">
+                                                <i class="fas fa-lock me-1"></i> Locked{{ ($perfEditCheck && $perfEditCheck['limit_reached']) ? " ({$perfEditCheck['used']}/{$perfEditCheck['max']})" : '' }}
                                             </span>
                                         @endif
 
-                                        @if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
+                                        @if((auth()->user()->isGM() || auth()->user()->isSuperAdmin()) || ($isEvaluated && $perfEditCheck && $perfEditCheck['allowed']))
                                             @php
                                                 $editPayload = [
                                                     'id' => $plan->id,
@@ -444,17 +449,25 @@
                                                     'comment' => $plan->completion_notes ?? $plan->actual_result ?? '',
                                                     'explanation' => $isNotDone ? ($plan->completion_notes ?? '') : '',
                                                     'next_action' => $cleanNextAction ?? '',
+                                                    'edit_used' => $perfEditCheck['used'] ?? 0,
+                                                    'edit_max' => $perfEditCheck['max'] ?? -1,
+                                                    'edit_unlimited' => $perfEditCheck['unlimited'] ?? true,
                                                 ];
                                             @endphp
                                             <div class="d-flex gap-1 mt-1">
-                                                <button type="button" class="btn btn-outline-primary btn-xs px-2 py-1" style="font-size: 0.72rem;"
-                                                    onclick='openGmCommentMonthlyModal(@json($plan->id), @json($plan->title), @json($plan->gm_comment ?? ""))'>
-                                                    <i class="fas fa-comment-medical me-1"></i> GM Note
-                                                </button>
-                                                <button type="button" class="btn btn-primary btn-xs px-2 py-1" style="font-size: 0.72rem;"
-                                                    onclick='openAdminEditMonthlyPerfModal(@json($editPayload))'>
-                                                    <i class="fas fa-edit me-1"></i> Edit Status
-                                                </button>
+                                                @if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
+                                                    <button type="button" class="btn btn-outline-primary btn-xs px-2 py-1" style="font-size: 0.72rem;"
+                                                        onclick='openGmCommentMonthlyModal(@json($plan->id), @json($plan->title), @json($plan->gm_comment ?? ""))'>
+                                                        <i class="fas fa-comment-medical me-1"></i> GM Note
+                                                    </button>
+                                                @endif
+                                                @if((auth()->user()->isGM() || auth()->user()->isSuperAdmin()) ? auth()->user()->hasPermission('edit_monthly_performance') : ($isEvaluated && $perfEditCheck && $perfEditCheck['allowed']))
+                                                    <button type="button" class="btn btn-primary btn-xs px-2 py-1" style="font-size: 0.72rem;"
+                                                        onclick='openAdminEditMonthlyPerfModal(@json($editPayload))'
+                                                        title="{{ ($perfEditCheck && !$perfEditCheck['unlimited']) ? 'Remaining edits: ' . $perfEditCheck['remaining'] . '/' . $perfEditCheck['max'] : 'Edit monthly performance status' }}">
+                                                        <i class="fas fa-edit me-1"></i> Edit Status{{ ($perfEditCheck && !$perfEditCheck['unlimited']) ? " ({$perfEditCheck['remaining']}/{$perfEditCheck['max']})" : '' }}
+                                                    </button>
+                                                @endif
                                             </div>
                                         @endif
                                     </div>
@@ -666,8 +679,10 @@
             </div>
         </div>
     </div>
+    @endif
 
-    <!-- Modal: GM / Admin Edit Monthly Performance Evaluation -->
+    @if(auth()->user()->hasPermission('edit_monthly_performance'))
+    <!-- Modal: Edit Monthly Performance Evaluation -->
     <div class="modal fade" id="adminEditMonthlyPerfModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-lg">
             <div class="modal-content border-0 shadow">
@@ -677,7 +692,7 @@
 
                     <div class="modal-header bg-primary text-white">
                         <h5 class="modal-title fw-bold fs-6">
-                            <i class="fas fa-edit me-2"></i> Edit Monthly Performance Evaluation (GM / Admin Control)
+                            <i class="fas fa-edit me-2"></i> Edit Monthly Performance Evaluation
                         </h5>
                         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                     </div>
@@ -685,7 +700,9 @@
                     <div class="modal-body p-4">
                         <div class="alert alert-info py-2 px-3 small mb-3 border-0">
                             <i class="fas fa-shield-halved me-1"></i>
-                            <strong>Executive Override:</strong> Standard department users cannot modify finalized evaluations. General Management and Administrators can adjust completion status, percentage, and explanations. The Department Head is notified on updates.
+                            <strong>{{ (auth()->user()->isGM() || auth()->user()->isSuperAdmin()) ? 'Executive Override:' : 'Edit Permission:' }}</strong>
+                            Adjust completion status and remarks.
+                            <span id="editMonthlyPerfRepeatNotice" class="fw-semibold text-primary ms-1"></span>
                         </div>
 
                         <div class="mb-3">
@@ -702,12 +719,14 @@
                                         <i class="fas fa-check-circle me-1"></i> DONE
                                     </label>
                                 </div>
-                                <div class="form-check form-check-inline">
-                                    <input class="form-check-input" type="radio" name="result" id="adminMonthlyResultPartial" value="PARTIAL" onchange="toggleAdminMonthlyPerfFields(this.value)">
-                                    <label class="form-check-label fw-bold text-warning" for="adminMonthlyResultPartial">
-                                        <i class="fas fa-adjust me-1"></i> PARTIAL
-                                    </label>
-                                </div>
+                                @if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
+                                    <div class="form-check form-check-inline">
+                                        <input class="form-check-input" type="radio" name="result" id="adminMonthlyResultPartial" value="PARTIAL" onchange="toggleAdminMonthlyPerfFields(this.value)">
+                                        <label class="form-check-label fw-bold text-warning" for="adminMonthlyResultPartial">
+                                            <i class="fas fa-adjust me-1"></i> PARTIAL
+                                        </label>
+                                    </div>
+                                @endif
                                 <div class="form-check form-check-inline">
                                     <input class="form-check-input" type="radio" name="result" id="adminMonthlyResultNotDone" value="NOT_DONE" onchange="toggleAdminMonthlyPerfFields(this.value)">
                                     <label class="form-check-label fw-bold text-danger" for="adminMonthlyResultNotDone">
@@ -858,6 +877,13 @@
         document.getElementById('adminEditMonthlyComment').value = data.comment || '';
         document.getElementById('adminEditMonthlyExplanation').value = data.explanation || '';
         document.getElementById('adminEditMonthlyNextAction').value = data.next_action || '';
+
+        const noticeEl = document.getElementById('editMonthlyPerfRepeatNotice');
+        if (noticeEl) {
+            noticeEl.textContent = (!data.edit_unlimited && data.edit_max >= 0)
+                ? `(Edits used: ${data.edit_used || 0}/${data.edit_max})`
+                : '';
+        }
 
         const modal = new bootstrap.Modal(document.getElementById('adminEditMonthlyPerfModal'));
         modal.show();

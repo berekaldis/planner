@@ -410,7 +410,16 @@
                                     </button>
                                 @endif
 
-                                @if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
+                                @php
+                                    $isEvaluated = $task->result && in_array($task->result->result, ['DONE', 'NOT_DONE']);
+                                    $perfEditCheck = $isEvaluated
+                                        ? kaldis_can_edit_item('weekly_performance', (int)($task->result->edit_count ?? 0), auth()->user(), (int)$task->department_id, $task->result)
+                                        : ((auth()->user()->isGM() || auth()->user()->isSuperAdmin()) && auth()->user()->hasPermission('edit_weekly_performance')
+                                            ? ['allowed' => true, 'unlimited' => true, 'limit_reached' => false, 'used' => 0, 'max' => -1, 'remaining' => null, 'reason' => null]
+                                            : null);
+                                @endphp
+
+                                @if($perfEditCheck && $perfEditCheck['allowed'])
                                     <button type="button" class="btn btn-xs btn-outline-primary py-1 px-1.5" 
                                             onclick="openAdminEditPerfModal({{ json_encode([
                                                 'id' => $task->result ? $task->result->id : $task->id,
@@ -421,16 +430,21 @@
                                                 'explanation' => $task->result ? ($task->result->not_done_explanation ?? '') : '',
                                                 'next_action' => $task->result ? ($task->result->next_action ?? '') : '',
                                                 'deadline' => $task->result && $task->result->expected_completion_date ? (\Carbon\Carbon::parse($task->result->expected_completion_date)->format('Y-m-d')) : '',
+                                                'edit_used' => $perfEditCheck['used'],
+                                                'edit_max' => $perfEditCheck['max'],
+                                                'edit_unlimited' => $perfEditCheck['unlimited'],
                                             ]) }})" 
-                                            title="GM / Admin: Edit Performance Evaluation">
-                                        <i class="fas fa-edit"></i> Edit
+                                            title="{{ $perfEditCheck['unlimited'] ? 'Edit Performance Evaluation' : 'Edit Performance Evaluation (' . $perfEditCheck['remaining'] . ' of ' . $perfEditCheck['max'] . ' edits left)' }}">
+                                        <i class="fas fa-edit"></i> Edit{{ !$perfEditCheck['unlimited'] ? " ({$perfEditCheck['remaining']}/{$perfEditCheck['max']})" : '' }}
                                     </button>
                                 @endif
 
-                                @if($task->result && in_array($task->result->result, ['DONE', 'NOT_DONE']))
-                                    <span class="badge bg-light text-secondary border py-1.5 px-2" title="Finalized (Permanent)">
-                                        <i class="fas fa-lock text-muted me-1"></i> {{ $task->result->result === 'DONE' ? 'DONE' : 'NOT DONE' }}
-                                    </span>
+                                @if($isEvaluated)
+                                    @if(!$perfEditCheck || !$perfEditCheck['allowed'])
+                                        <span class="badge bg-light text-secondary border py-1.5 px-2" title="{{ $perfEditCheck['reason'] ?? 'Finalized (Permanent)' }}">
+                                            <i class="fas fa-lock text-muted me-1"></i> {{ $task->result->result === 'DONE' ? 'DONE' : 'NOT DONE' }}{{ ($perfEditCheck && $perfEditCheck['limit_reached']) ? " ({$perfEditCheck['used']}/{$perfEditCheck['max']})" : '' }}
+                                        </span>
+                                    @endif
                                 @else
                                     <div class="btn-group btn-group-sm">
                                         <button type="button" class="btn btn-outline-success btn-sm py-1 px-2" 
@@ -867,8 +881,8 @@
     </div>
 </div>
 
-@if(auth()->user()->isGM() || auth()->user()->isSuperAdmin())
-<!-- Modal: GM / Admin Edit Performance Evaluation -->
+@if(auth()->user()->hasPermission('edit_weekly_performance'))
+<!-- Modal: Edit Weekly Performance Evaluation -->
 <div class="modal fade" id="adminEditPerfModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg">
         <div class="modal-content border-0 shadow">
@@ -879,7 +893,7 @@
 
                 <div class="modal-header bg-primary text-white">
                     <h5 class="modal-title fw-bold fs-6">
-                        <i class="fas fa-edit me-2"></i> Edit Performance Evaluation (GM / Admin Control)
+                        <i class="fas fa-edit me-2"></i> Edit Performance Evaluation
                     </h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                 </div>
@@ -887,7 +901,9 @@
                 <div class="modal-body p-4">
                     <div class="alert alert-info py-2 px-3 small mb-3 border-0">
                         <i class="fas fa-shield-halved me-1"></i>
-                        <strong>Executive Override:</strong> Standard department users cannot modify finalized evaluations. General Management and Administrators can adjust binary completion status, explanations, or next actions.
+                        <strong>{{ (auth()->user()->isGM() || auth()->user()->isSuperAdmin()) ? 'Executive Override:' : 'Edit Permission:' }}</strong>
+                        Adjust completion status, explanations, or corrective next actions.
+                        <span id="editWeeklyPerfRepeatNotice" class="fw-semibold text-primary ms-1"></span>
                     </div>
 
                     <div class="mb-3">
@@ -1043,6 +1059,13 @@
         document.getElementById('adminEditExplanation').value = data.explanation || '';
         document.getElementById('adminEditNextAction').value = data.next_action || '';
         document.getElementById('adminEditDeadline').value = data.deadline || '';
+
+        const noticeEl = document.getElementById('editWeeklyPerfRepeatNotice');
+        if (noticeEl) {
+            noticeEl.textContent = (!data.edit_unlimited && data.edit_max >= 0)
+                ? `(Edits used: ${data.edit_used || 0}/${data.edit_max})`
+                : '';
+        }
 
         const modal = new bootstrap.Modal(document.getElementById('adminEditPerfModal'));
         modal.show();

@@ -2140,17 +2140,33 @@ if (!function_exists('kaldis_permission_matrix')) {
                     'desc' => 'Create and draft departmental operational initiatives linked to active goals',
                     'super_admin' => true, 'gm_management' => false, 'dept_head' => true, 'it_admin' => false,
                 ],
+                'Edit Monthly Plans' => [
+                    'desc' => 'Modify existing monthly plans (Department Heads limited by Maximum Repeat setting; GM & Admin unlimited)',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => true, 'it_admin' => false,
+                ],
                 'Submit Monthly Package (Day 26)' => [
                     'desc' => 'Transmit final monthly plan package before Day 26 (17:00) cutoff in Ethiopian Calendar',
                     'super_admin' => true, 'gm_management' => false, 'dept_head' => true, 'it_admin' => false,
+                ],
+                'Edit Monthly Performance' => [
+                    'desc' => 'Edit evaluated monthly performance status & notes (Department Heads limited by Maximum Repeat; GM & Admin unlimited)',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => true, 'it_admin' => false,
                 ],
                 'Schedule Weekly Tasks' => [
                     'desc' => 'Breakdown monthly initiatives into actionable weekly deliverables for staff',
                     'super_admin' => true, 'gm_management' => false, 'dept_head' => true, 'it_admin' => false,
                 ],
+                'Edit Weekly Plans' => [
+                    'desc' => 'Modify existing weekly task plans (Department Heads limited by Maximum Repeat setting; GM & Admin unlimited)',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => true, 'it_admin' => false,
+                ],
                 'Evaluate Weekly Execution' => [
                     'desc' => 'Grade task results (DONE / NOT DONE) and record execution details',
                     'super_admin' => true, 'gm_management' => false, 'dept_head' => true, 'it_admin' => false,
+                ],
+                'Edit Weekly Performance' => [
+                    'desc' => 'Edit evaluated weekly performance status & explanations (Department Heads limited by Maximum Repeat; GM & Admin unlimited)',
+                    'super_admin' => true, 'gm_management' => true, 'dept_head' => true, 'it_admin' => false,
                 ],
             ],
             'Reporting, Compliance & Official Vouchers' => [
@@ -2264,6 +2280,177 @@ if (!function_exists('user_has_permission')) {
         }
 
         return false;
+    }
+}
+
+if (!function_exists('kaldis_max_edit_repeats')) {
+    /**
+     * Get the configured Maximum Edit Repeats for a planning/performance category.
+     * Returns -1 for Unlimited, 0 for locked (no edits allowed), or positive integer >= 1.
+     */
+    function kaldis_max_edit_repeats(string $category): int
+    {
+        $settingKey = match ($category) {
+            'monthly_plan' => 'max_edit_repeat_monthly_plan',
+            'weekly_plan' => 'max_edit_repeat_weekly_plan',
+            'monthly_performance' => 'max_edit_repeat_monthly_performance',
+            'weekly_performance' => 'max_edit_repeat_weekly_performance',
+            default => null,
+        };
+
+        if ($settingKey === null) {
+            return 2;
+        }
+
+        $raw = kaldis_setting($settingKey, '2');
+        if ($raw === '' || $raw === null) {
+            return 2;
+        }
+        $val = (int)$raw;
+        if ($val < 0) {
+            return -1;
+        }
+        return min(100, $val);
+    }
+}
+
+if (!function_exists('kaldis_can_edit_item')) {
+    /**
+     * Determine if a user can edit a Monthly Plan, Weekly Task, Monthly Performance, or Weekly Performance
+     * based on Role Permissions Matrix and per-item Maximum Repeat limits.
+     *
+     * Super Admin & GM have unlimited edits when their role has the edit permission.
+     * Other roles (e.g., Department Head) are capped by kaldis_max_edit_repeats($category).
+     */
+    function kaldis_can_edit_item(
+        string $category,
+        int $currentEditCount = 0,
+        ?\App\Models\User $user = null,
+        ?int $departmentId = null,
+        ?object $item = null
+    ): array {
+        $user = $user ?: \Illuminate\Support\Facades\Auth::user();
+        $used = max(0, $currentEditCount);
+        $max = kaldis_max_edit_repeats($category);
+
+        $meta = match ($category) {
+            'monthly_plan' => ['slug' => 'edit_monthly_plans', 'label' => 'monthly plans'],
+            'weekly_plan' => ['slug' => 'edit_weekly_plans', 'label' => 'weekly plans'],
+            'monthly_performance' => ['slug' => 'edit_monthly_performance', 'label' => 'monthly performance evaluations'],
+            'weekly_performance' => ['slug' => 'edit_weekly_performance', 'label' => 'weekly performance evaluations'],
+            default => ['slug' => '', 'label' => 'items'],
+        };
+
+        if (!$user) {
+            return [
+                'allowed' => false,
+                'has_permission' => false,
+                'limit_reached' => false,
+                'unlimited' => false,
+                'used' => $used,
+                'max' => $max,
+                'remaining' => 0,
+                'reason' => 'Authentication required.',
+            ];
+        }
+
+        if ($departmentId !== null && !$user->canAccessAllDepartments() && (int)$user->department_id !== (int)$departmentId) {
+            return [
+                'allowed' => false,
+                'has_permission' => false,
+                'limit_reached' => false,
+                'unlimited' => false,
+                'used' => $used,
+                'max' => $max,
+                'remaining' => 0,
+                'reason' => 'Unauthorized department.',
+            ];
+        }
+
+        $isExecutive = $user->isSuperAdmin() || $user->isGM();
+
+        // Protect GM-added directives from being altered by non-GM/non-Admin users
+        if (!$isExecutive && $item !== null) {
+            if ($category === 'monthly_plan' && ($item->plan_type ?? null) === 'GM_ADDED') {
+                return [
+                    'allowed' => false,
+                    'has_permission' => false,
+                    'limit_reached' => false,
+                    'unlimited' => false,
+                    'used' => $used,
+                    'max' => $max,
+                    'remaining' => 0,
+                    'reason' => 'Only General Management or Administrators can edit GM Added monthly plans.',
+                ];
+            }
+            if ($category === 'weekly_plan' && (($item->plan_type ?? null) === 'GM_ADDED' || ($item->task_type ?? null) === 'GM_ADDED')) {
+                return [
+                    'allowed' => false,
+                    'has_permission' => false,
+                    'limit_reached' => false,
+                    'unlimited' => false,
+                    'used' => $used,
+                    'max' => $max,
+                    'remaining' => 0,
+                    'reason' => 'Only General Management or Administrators can edit GM Added weekly tasks.',
+                ];
+            }
+        }
+
+        $hasPerm = $meta['slug'] !== '' ? user_has_permission($meta['slug'], $user) : false;
+        if (!$hasPerm) {
+            return [
+                'allowed' => false,
+                'has_permission' => false,
+                'limit_reached' => false,
+                'unlimited' => $isExecutive,
+                'used' => $used,
+                'max' => $max,
+                'remaining' => 0,
+                'reason' => "Permission denied. Your role does not have permission to edit {$meta['label']}.",
+            ];
+        }
+
+        if ($isExecutive || $max < 0) {
+            return [
+                'allowed' => true,
+                'has_permission' => true,
+                'limit_reached' => false,
+                'unlimited' => true,
+                'used' => $used,
+                'max' => $max,
+                'remaining' => null,
+                'reason' => null,
+            ];
+        }
+
+        if ($used >= $max) {
+            $reason = $max === 0
+                ? "Editing {$meta['label']} is locked (Maximum Repeat is set to 0)."
+                : "Maximum edit repeat limit reached ({$used}/{$max} edits used). Contact General Management or Administrator.";
+
+            return [
+                'allowed' => false,
+                'has_permission' => true,
+                'limit_reached' => true,
+                'unlimited' => false,
+                'used' => $used,
+                'max' => $max,
+                'remaining' => 0,
+                'reason' => $reason,
+            ];
+        }
+
+        return [
+            'allowed' => true,
+            'has_permission' => true,
+            'limit_reached' => false,
+            'unlimited' => false,
+            'used' => $used,
+            'max' => $max,
+            'remaining' => $max - $used,
+            'reason' => null,
+        ];
     }
 }
 
