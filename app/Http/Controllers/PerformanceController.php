@@ -48,11 +48,17 @@ class PerformanceController extends Controller
                 ->where('week_number', $selectedWeek)
                 ->first();
 
-            $weeklyReport = WeeklyReport::where('department_id', $deptId)
+            $weeklyReport = WeeklyReport::with('commentReplies.user')
+                ->where('department_id', $deptId)
                 ->where('year', $selectedYear)
                 ->where('month', $selectedMonth)
                 ->where('week_number', $selectedWeek)
                 ->first();
+
+            if ($submission && $weeklyReport && empty($submission->gm_feedback) && !empty($weeklyReport->gm_feedback)) {
+                $submission->gm_feedback = $weeklyReport->gm_feedback;
+                $submission->gm_feedback_at = $weeklyReport->gm_feedback_at;
+            }
 
             $isSubmitted = is_weekly_performance_submitted($weeklyReport, $submission);
             $isDraftHiddenForGm = $user->isGM() && !$isSubmitted;
@@ -67,7 +73,7 @@ class PerformanceController extends Controller
                 $unratedTasks = 0;
                 $completionRate = 0;
             } else {
-                $tasks = WeeklyTask::with(['monthlyPlan.annualGoal', 'result'])
+                $tasks = WeeklyTask::with(['monthlyPlan.annualGoal', 'result.commentReplies.user', 'commentReplies.user'])
                     ->where('department_id', $deptId)
                     ->where('year', $selectedYear)
                     ->where('month', $selectedMonth)
@@ -109,6 +115,7 @@ class PerformanceController extends Controller
             $achievements = collect();
             $challenges = collect();
             $submission = null;
+            $weeklyReport = null;
             $isDraftHiddenForGm = false;
             $totalTasks = 0;
             $doneTasks = 0;
@@ -184,6 +191,7 @@ class PerformanceController extends Controller
             'achievements',
             'challenges',
             'submission',
+            'weeklyReport',
             'isDraftHiddenForGm',
             'totalTasks',
             'doneTasks',

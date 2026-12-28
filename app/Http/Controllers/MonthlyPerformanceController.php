@@ -31,7 +31,7 @@ class MonthlyPerformanceController extends Controller
         $department = $deptId ? Department::findOrFail($deptId) : null;
 
         if ($department) {
-            $report = MonthlyReport::with(['submitter', 'reviewer'])
+            $report = MonthlyReport::with(['submitter', 'reviewer', 'commentReplies.user'])
                 ->where('department_id', $deptId)
                 ->where('year', $selectedYear)
                 ->where('month', $selectedMonth)
@@ -50,7 +50,7 @@ class MonthlyPerformanceController extends Controller
                 $completionRate = 0;
                 $weeklyStats = (object)['total_tasks' => 0, 'done_tasks' => 0, 'not_done_tasks' => 0];
             } else {
-                $plans = MonthlyPlan::with(['annualGoal', 'weeklyTasks.result', 'gmCommenter'])
+                $plans = MonthlyPlan::with(['annualGoal', 'weeklyTasks.result', 'gmCommenter', 'commentReplies.user'])
                     ->where('department_id', $deptId)
                     ->where('year', $selectedYear)
                     ->where('month', $selectedMonth)

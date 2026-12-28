@@ -564,6 +564,25 @@ class AppServiceProvider extends ServiceProvider
                 }
                 Cache::forever('schema_edit_repeat_counts_v1', true);
             }
+
+            // Auto-heal comment_replies table for threaded replies on GM comments
+            if (!Cache::has('schema_comment_replies_v1')) {
+                if (!Schema::hasTable('comment_replies')) {
+                    DB::statement("CREATE TABLE IF NOT EXISTS `comment_replies` (
+                        `id` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                        `target_type` VARCHAR(64) NOT NULL,
+                        `target_id` BIGINT UNSIGNED NOT NULL,
+                        `user_id` BIGINT UNSIGNED NOT NULL,
+                        `author_role` VARCHAR(50) NULL,
+                        `reply_text` TEXT NOT NULL,
+                        `created_at` TIMESTAMP NULL,
+                        `updated_at` TIMESTAMP NULL,
+                        KEY `idx_comment_replies_target` (`target_type`, `target_id`),
+                        KEY `idx_comment_replies_user` (`user_id`)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                }
+                Cache::forever('schema_comment_replies_v1', true);
+            }
         } catch (\Throwable $e) {
             // Graceful fallback if database connection or migration is not yet initialized
         }

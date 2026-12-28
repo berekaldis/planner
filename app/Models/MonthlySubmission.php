@@ -53,6 +53,14 @@ class MonthlySubmission extends Model
         return $this->belongsTo(User::class, 'delay_approved_by');
     }
 
+    public function commentReplies()
+    {
+        return $this->hasMany(CommentReply::class, 'target_id')
+            ->where('target_type', 'monthly_submission')
+            ->orderBy('created_at')
+            ->orderBy('id');
+    }
+
     public function isDelayApproved(): bool
     {
         return $this->delay_status === 'APPROVED' || $this->status === 'DELAY_APPROVED';

@@ -33,7 +33,8 @@ class MonthlyPlanController extends Controller
         $department = $deptId ? Department::findOrFail($deptId) : null;
 
         if ($department) {
-            $submission = \App\Models\MonthlySubmission::where('department_id', $deptId)
+            $submission = \App\Models\MonthlySubmission::with('commentReplies.user')
+                ->where('department_id', $deptId)
                 ->where('year', $selectedYear)
                 ->where('month', $selectedMonth)
                 ->first();
@@ -41,7 +42,7 @@ class MonthlyPlanController extends Controller
             $isSubmitted = is_monthly_plan_submitted($submission);
             $isDraftHiddenForGm = $user->isGM() && !$isSubmitted;
 
-            $query = MonthlyPlan::with(['annualGoal', 'weeklyTasks'])
+            $query = MonthlyPlan::with(['annualGoal', 'weeklyTasks', 'commentReplies.user'])
                 ->where('department_id', $deptId)
                 ->where('year', $selectedYear)
                 ->where('month', $selectedMonth);

@@ -123,7 +123,17 @@
             <span class="small opacity-75">{{ $submission->gm_feedback_at ? format_ethiopian_datetime($submission->gm_feedback_at) : '' }}</span>
         </div>
         <div class="card-body bg-light py-2 px-3 small">
-            <p class="mb-0 text-dark">{{ $submission->gm_feedback }}</p>
+            @include('partials.gm_comment_thread', [
+                'comment' => $submission->gm_feedback,
+                'commentAt' => null,
+                'commentLabel' => 'Executive Feedback',
+                'replies' => $submission->commentReplies ?? collect(),
+                'targetType' => 'monthly_submission',
+                'targetId' => $submission->id,
+                'itemTitle' => 'Monthly Plan Feedback',
+                'sourceContext' => 'monthly_plan',
+                'compact' => false,
+            ])
         </div>
     </div>
 @endif
@@ -313,16 +323,17 @@
                             <strong class="text-dark">{{ $plan->title }}</strong>
                             <div class="small text-muted">Target: {{ $plan->monthly_target }}</div>
                             @if($plan->gm_comment)
-                                <div class="mt-1.5 p-2 rounded-2 border bg-warning-subtle text-dark" style="font-size: 0.78rem;">
-                                    <div class="d-flex align-items-center gap-1.5 fw-semibold text-warning-emphasis mb-0.5">
-                                        <i class="fas fa-comment-dots text-warning"></i>
-                                        <span>GM Comment</span>
-                                        @if($plan->gm_comment_at)
-                                            <span class="text-muted fw-normal" style="font-size: 0.7rem;">({{ $plan->gm_comment_at->diffForHumans() }})</span>
-                                        @endif
-                                    </div>
-                                    <div class="text-secondary" style="white-space: pre-wrap;">{{ $plan->gm_comment }}</div>
-                                </div>
+                                @include('partials.gm_comment_thread', [
+                                    'comment' => $plan->gm_comment,
+                                    'commentAt' => $plan->gm_comment_at,
+                                    'commentLabel' => 'GM Comment',
+                                    'replies' => $plan->commentReplies ?? collect(),
+                                    'targetType' => 'monthly_plan',
+                                    'targetId' => $plan->id,
+                                    'itemTitle' => $plan->title,
+                                    'sourceContext' => 'monthly_plan',
+                                    'compact' => true,
+                                ])
                             @endif
                         </td>
                         <td>

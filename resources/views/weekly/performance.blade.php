@@ -230,14 +230,28 @@
     </div>
 @endif
 
-@if(!empty($submission->gm_feedback))
+@php
+    $weeklyPerfFeedback = !empty($weeklyReport->gm_feedback) ? $weeklyReport->gm_feedback : ($submission->gm_feedback ?? null);
+    $weeklyPerfFeedbackAt = !empty($weeklyReport->gm_feedback_at) ? $weeklyReport->gm_feedback_at : ($submission->gm_feedback_at ?? null);
+@endphp
+@if(!empty($weeklyPerfFeedback))
     <div class="card border-primary mb-4 shadow-sm">
         <div class="card-header bg-primary text-white py-2 d-flex justify-content-between align-items-center">
             <span class="fw-bold small"><i class="fas fa-comment-dots me-1"></i> Executive Review Comments from General Manager</span>
-            <span class="small opacity-75">{{ $submission->gm_feedback_at ? format_ethiopian_datetime($submission->gm_feedback_at) : '' }}</span>
+            <span class="small opacity-75">{{ $weeklyPerfFeedbackAt ? format_ethiopian_datetime($weeklyPerfFeedbackAt) : '' }}</span>
         </div>
         <div class="card-body bg-light py-2 px-3 small">
-            <p class="mb-0 text-dark">{{ $submission->gm_feedback }}</p>
+            @include('partials.gm_comment_thread', [
+                'comment' => $weeklyPerfFeedback,
+                'commentAt' => null,
+                'commentLabel' => 'Executive Feedback',
+                'replies' => $weeklyReport ? ($weeklyReport->commentReplies ?? collect()) : collect(),
+                'targetType' => 'weekly_report',
+                'targetId' => $weeklyReport?->id ?? 0,
+                'itemTitle' => 'Week ' . $selectedWeek . ' Performance Executive Feedback',
+                'sourceContext' => 'weekly_performance',
+                'compact' => false,
+            ])
         </div>
     </div>
 @endif
@@ -349,21 +363,30 @@
                             </div>
 
                             @if($task->result && $task->result->gm_comment)
-                                <div class="mt-1.5 p-2 rounded border bg-warning-subtle text-dark" style="font-size: 0.78rem;">
-                                    <div class="d-flex align-items-center gap-1 fw-semibold text-warning-emphasis mb-0.5">
-                                        <i class="fas fa-comment-dots text-warning"></i>
-                                        <span>GM Feedback:</span>
-                                    </div>
-                                    <div class="text-secondary" style="white-space: pre-wrap;">{{ $task->result->gm_comment }}</div>
-                                </div>
-                            @elseif($task->gm_comment)
-                                <div class="mt-1.5 p-2 rounded border bg-warning-subtle text-dark" style="font-size: 0.78rem;">
-                                    <div class="d-flex align-items-center gap-1 fw-semibold text-warning-emphasis mb-0.5">
-                                        <i class="fas fa-comment-dots text-warning"></i>
-                                        <span>GM Feedback:</span>
-                                    </div>
-                                    <div class="text-secondary" style="white-space: pre-wrap;">{{ $task->gm_comment }}</div>
-                                </div>
+                                @include('partials.gm_comment_thread', [
+                                    'comment' => $task->result->gm_comment,
+                                    'commentAt' => $task->result->gm_comment_at,
+                                    'commentLabel' => 'GM Performance Feedback:',
+                                    'replies' => $task->result->commentReplies ?? collect(),
+                                    'targetType' => 'weekly_task_result',
+                                    'targetId' => $task->result->id,
+                                    'itemTitle' => $task->task_title,
+                                    'sourceContext' => 'weekly_performance',
+                                    'compact' => true,
+                                ])
+                            @endif
+                            @if($task->gm_comment && (!$task->result || $task->result->gm_comment !== $task->gm_comment))
+                                @include('partials.gm_comment_thread', [
+                                    'comment' => $task->gm_comment,
+                                    'commentAt' => $task->gm_comment_at,
+                                    'commentLabel' => ($task->result && $task->result->gm_comment) ? 'GM Task Plan Comment:' : 'GM Feedback:',
+                                    'replies' => $task->commentReplies ?? collect(),
+                                    'targetType' => 'weekly_task',
+                                    'targetId' => $task->id,
+                                    'itemTitle' => $task->task_title,
+                                    'sourceContext' => 'weekly_performance',
+                                    'compact' => true,
+                                ])
                             @endif
                         </td>
                         <td class="text-center">

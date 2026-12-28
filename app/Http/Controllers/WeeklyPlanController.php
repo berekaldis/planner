@@ -76,7 +76,7 @@ class WeeklyPlanController extends Controller
             $isSubmitted = is_weekly_plan_submitted($weeklyPlan, $submission);
             $isDraftHiddenForGm = $user->isGM() && !$isSubmitted;
 
-            $tasksQuery = WeeklyTask::with(['monthlyPlan.annualGoal', 'result'])
+            $tasksQuery = WeeklyTask::with(['monthlyPlan.annualGoal', 'result', 'commentReplies.user'])
                 ->where('department_id', $deptId)
                 ->where('year', $selectedYear)
                 ->where('month', $selectedMonth)
@@ -91,7 +91,8 @@ class WeeklyPlanController extends Controller
                 ->get();
 
             // Sync GM feedback from WeeklyReport if present
-            $weeklyReport = \App\Models\WeeklyReport::where('department_id', $deptId)
+            $weeklyReport = \App\Models\WeeklyReport::with('commentReplies.user')
+                ->where('department_id', $deptId)
                 ->where('year', $selectedYear)
                 ->where('month', $selectedMonth)
                 ->where('week_number', $selectedWeek)

@@ -67,6 +67,14 @@ class MonthlyPlan extends Model
         return $this->belongsTo(User::class, 'gm_comment_by');
     }
 
+    public function commentReplies()
+    {
+        return $this->hasMany(CommentReply::class, 'target_id')
+            ->where('target_type', 'monthly_plan')
+            ->orderBy('created_at')
+            ->orderBy('id');
+    }
+
     public function department()
     {
         return $this->belongsTo(Department::class, 'department_id');

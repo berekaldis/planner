@@ -215,9 +215,19 @@
                     <span class="fw-bold text-primary small text-uppercase">
                         <i class="fas fa-comment-dots me-1"></i> General Manager Executive Feedback
                     </span>
-                    <span class="small text-muted">{{ $report->reviewed_at ? format_ethiopian_datetime($report->reviewed_at) : '' }}</span>
+                    <span class="small text-muted">{{ $report->gm_feedback_at ? format_ethiopian_datetime($report->gm_feedback_at) : ($report->reviewed_at ? format_ethiopian_datetime($report->reviewed_at) : '') }}</span>
                 </div>
-                <p class="mb-0 text-dark small">{{ $report->gm_feedback }}</p>
+                @include('partials.gm_comment_thread', [
+                    'comment' => $report->gm_feedback,
+                    'commentAt' => null,
+                    'commentLabel' => 'Executive Feedback',
+                    'replies' => $report->commentReplies ?? collect(),
+                    'targetType' => 'monthly_report',
+                    'targetId' => $report->id,
+                    'itemTitle' => 'Monthly Performance Executive Feedback',
+                    'sourceContext' => 'monthly_performance',
+                    'compact' => false,
+                ])
             </div>
         </div>
     @endif
@@ -351,15 +361,17 @@
                                         </div>
                                     @endif
                                     @if($plan->gm_comment)
-                                        <div class="mt-2 p-2 rounded bg-primary-subtle border-start border-3 border-primary small">
-                                            <div class="fw-bold text-primary" style="font-size: 0.72rem;">
-                                                <i class="fas fa-user-tie me-1"></i> GM Feedback
-                                                @if($plan->gm_comment_at)
-                                                    <span class="fw-normal text-muted ms-1">({{ format_ethiopian_datetime($plan->gm_comment_at) }})</span>
-                                                @endif
-                                            </div>
-                                            <div class="text-dark">{{ $plan->gm_comment }}</div>
-                                        </div>
+                                        @include('partials.gm_comment_thread', [
+                                            'comment' => $plan->gm_comment,
+                                            'commentAt' => $plan->gm_comment_at,
+                                            'commentLabel' => 'GM Feedback',
+                                            'replies' => $plan->commentReplies ?? collect(),
+                                            'targetType' => 'monthly_plan',
+                                            'targetId' => $plan->id,
+                                            'itemTitle' => $plan->title,
+                                            'sourceContext' => 'monthly_performance',
+                                            'compact' => true,
+                                        ])
                                     @endif
                                 </td>
 

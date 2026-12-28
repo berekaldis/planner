@@ -44,6 +44,14 @@ class WeeklyTaskResult extends Model
         return $this->belongsTo(User::class, 'gm_comment_by');
     }
 
+    public function commentReplies()
+    {
+        return $this->hasMany(CommentReply::class, 'target_id')
+            ->where('target_type', 'weekly_task_result')
+            ->orderBy('created_at')
+            ->orderBy('id');
+    }
+
     public function task()
     {
         return $this->belongsTo(WeeklyTask::class, 'weekly_task_id');

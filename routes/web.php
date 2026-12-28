@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CommentReplyController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\MonthlyPerformanceController;
 use App\Http\Controllers\MonthlyPlanController;
@@ -198,6 +199,9 @@ Route::middleware('auth')->group(function () {
     Route::post('/weekly/submit', [PerformanceController::class, 'submitReport'])->name('weekly.report.submit');
     Route::post('/weekly/performance/delay-reason', [PerformanceController::class, 'submitDelayReason'])->name('weekly.performance.delay_reason');
     Route::post('/weekly/feedback', [PerformanceController::class, 'saveWeeklyFeedback'])->name('weekly.feedback');
+
+    // Comment Replies (Department Head & GM threaded responses on Plan/Performance comments)
+    Route::post('/comments/reply', [CommentReplyController::class, 'store'])->name('comments.reply.store');
 
     // Delay Reason GM Approval (GM & Super Admin)
     Route::post('/management/delay-approval', [DashboardController::class, 'reviewDelayReason'])->name('management.delay_approval');
