@@ -8,6 +8,7 @@ use App\Models\Department;
 use App\Models\MonthlyPlan;
 use App\Models\MonthlyReport;
 use App\Models\MonthlySubmission;
+use App\Models\StrategyComment;
 use App\Models\WeeklyReport;
 use App\Models\WeeklyTask;
 use App\Models\WeeklyTaskResult;
@@ -21,10 +22,10 @@ class CommentReplyController extends Controller
         $user = Auth::user();
 
         $validated = $request->validate([
-            'target_type' => 'required|string|in:monthly_plan,weekly_task,weekly_task_result,monthly_submission,monthly_report,weekly_report',
+            'target_type' => 'required|string|in:monthly_plan,weekly_task,weekly_task_result,monthly_submission,monthly_report,weekly_report,strategy_comment',
             'target_id' => 'required|integer|min:1',
             'reply_text' => 'required|string|max:2000',
-            'source_context' => 'nullable|string|in:monthly_plan,monthly_performance,weekly_plan,weekly_performance',
+            'source_context' => 'nullable|string|in:monthly_plan,monthly_performance,weekly_plan,weekly_performance,strategy_annual,strategy_activation',
         ]);
 
         $meta = $this->resolveTargetMeta(
@@ -78,33 +79,35 @@ class CommentReplyController extends Controller
         $safeAuthor = htmlspecialchars(($user->full_name ?: $user->username) . " ({$authorRole})", ENT_QUOTES, 'UTF-8');
 
         $isExecutive = $user->isGM() || $user->isSuperAdmin();
+        $origLabel = ($validated['target_type'] === 'strategy_comment') ? 'Department Comment' : 'GM Comment';
 
         if ($isExecutive) {
             if ($meta['department_id']) {
                 $notifTitle = "↩️ GM Reply on {$meta['scope_name']} ({$deptCode})";
                 $notifMsg = "General Management replied in the comment thread for <b>{$deptName}</b> ({$meta['period_label']}):\n\n"
                     . "• <b>Item:</b> {$safeTitle}\n"
-                    . "• <b>GM Comment:</b> <i>{$safeOriginal}</i>\n"
+                    . "• <b>{$origLabel}:</b> <i>{$safeOriginal}</i>\n"
                     . "• <b>Reply:</b> {$safeReply}\n"
                     . "• <b>By:</b> {$safeAuthor}";
                 notify_department_head((int) $meta['department_id'], $notifTitle, $notifMsg, $meta['url']);
             }
         } else {
-            $notifTitle = "↩️ Reply to GM Comment: {$deptCode} ({$meta['scope_name']})";
-            $notifMsg = "<b>{$deptName}</b> replied to your comment for <b>{$meta['period_label']}</b>:\n\n"
+            $notifTitle = "↩️ Reply on {$meta['scope_name']}: {$deptCode}";
+            $notifMsg = "<b>{$deptName}</b> replied in the comment thread for <b>{$meta['period_label']}</b>:\n\n"
                 . "• <b>Item:</b> {$safeTitle}\n"
-                . "• <b>GM Comment:</b> <i>{$safeOriginal}</i>\n"
+                . "• <b>{$origLabel}:</b> <i>{$safeOriginal}</i>\n"
                 . "• <b>Department Reply:</b> {$safeReply}\n"
                 . "• <b>By:</b> {$safeAuthor}";
 
+            $gmTargetUrl = $meta['gm_url'] ?? $meta['url'];
             $replyMarkup = [
                 'inline_keyboard' => [
                     [
-                        ['text' => '💬 View & Respond in Portal', 'url' => $meta['url']],
+                        ['text' => '💬 View & Respond in Portal', 'url' => $gmTargetUrl],
                     ],
                 ],
             ];
-            notify_gm_submission($notifTitle, $notifMsg, (int) $meta['department_id'], $meta['url'], $replyMarkup);
+            notify_gm_submission($notifTitle, $notifMsg, (int) $meta['department_id'], $gmTargetUrl, $replyMarkup);
         }
 
         if ($request->wantsJson() || $request->ajax()) {
@@ -248,6 +251,31 @@ class CommentReplyController extends Controller
                         'year' => $rep->year,
                         'month' => $rep->month,
                         'week' => $rep->week_number,
+                    ]),
+                ];
+
+            case 'strategy_comment':
+                $sc = StrategyComment::with('annualGoal')->find($targetId);
+                if (!$sc) {
+                    return null;
+                }
+                $goalCode = $sc->annualGoal ? $sc->annualGoal->goal_code : '';
+                $goalTitle = $sc->annualGoal ? "[{$goalCode}] {$sc->annualGoal->title}" : "Strategic Plan #{$sc->annual_goal_id}";
+                return [
+                    'department_id' => (int) $sc->department_id,
+                    'original_comment' => $sc->comment_text,
+                    'item_title' => $goalTitle,
+                    'scope_name' => 'Active Strategic Plan',
+                    'period_label' => "{$sc->month} {$sc->year}",
+                    'audit_module' => 'strategy',
+                    'url' => route('strategy.annual', [
+                        'year' => $sc->year,
+                        'month' => $sc->month,
+                    ]),
+                    'gm_url' => route('strategy.activation', [
+                        'year' => $sc->year,
+                        'month' => $sc->month,
+                        'search' => $goalCode,
                     ]),
                 ];
         }

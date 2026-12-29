@@ -3,17 +3,24 @@
     $repliesCollection = $replies ?? collect();
     $isCompact = !isset($compact) || (bool) $compact;
     $label = $commentLabel ?? 'GM Comment';
+    $boxStyleClass = $boxThemeClass ?? 'bg-warning-subtle border text-dark';
+    $titleClass = $titleColorClass ?? 'text-warning-emphasis';
+    $iconClass = $headerIconClass ?? 'fas fa-comment-dots text-warning';
+    $replyPlaceholderText = $replyPlaceholder ?? 'Write your response to the GM comment...';
     $boxClasses = $isCompact
-        ? 'mt-1.5 p-2 rounded-2 border bg-warning-subtle text-dark'
+        ? "mt-1.5 p-2 rounded-2 {$boxStyleClass}"
         : 'text-dark';
 @endphp
 
 <div class="{{ $boxClasses }}" style="font-size: {{ $isCompact ? '0.78rem' : '0.86rem' }};">
     <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
-        <div class="d-flex align-items-center gap-1.5 fw-semibold text-warning-emphasis flex-wrap">
+        <div class="d-flex align-items-center gap-1.5 fw-semibold {{ $titleClass }} flex-wrap">
             @if($isCompact)
-                <i class="fas fa-comment-dots text-warning"></i>
+                <i class="{{ $iconClass }}"></i>
                 <span>{{ $label }}</span>
+            @endif
+            @if(!empty($authorBadge))
+                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle" style="font-size: 0.66rem;">{{ $authorBadge }}</span>
             @endif
             @if(!empty($commentAt))
                 <span class="text-muted fw-normal" style="font-size: 0.7rem;">({{ $commentAt instanceof \Carbon\Carbon ? $commentAt->diffForHumans() : format_ethiopian_datetime($commentAt) }})</span>
@@ -73,7 +80,7 @@
                 <label class="form-label small fw-semibold text-secondary mb-1" style="font-size: 0.72rem;">
                     Reply to {{ $itemTitle ?? 'Comment' }}
                 </label>
-                <textarea name="reply_text" rows="2" class="form-control form-control-sm mb-1.5" placeholder="Write your response to the GM comment..." required maxlength="2000"></textarea>
+                <textarea name="reply_text" rows="2" class="form-control form-control-sm mb-1.5" placeholder="{{ $replyPlaceholderText }}" required maxlength="2000"></textarea>
                 <div class="d-flex justify-content-end gap-1">
                     <button type="button" class="btn btn-xs btn-outline-secondary py-0.5 px-2" data-bs-toggle="collapse" data-bs-target="#{{ $replyBoxId }}">
                         Cancel

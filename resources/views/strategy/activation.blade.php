@@ -277,6 +277,33 @@
                                     <span class="fw-semibold text-secondary">Target:</span> {{ $goal->target_description }}
                                 </div>
                             @endif
+
+                            @if(($goal->strategyComments ?? collect())->isNotEmpty())
+                                <div class="mt-2 d-flex flex-column gap-1.5">
+                                    @foreach($goal->strategyComments as $sc)
+                                        @php
+                                            $scDeptCode = $sc->department?->department_code ?? 'Dept';
+                                            $scAuthor = $sc->user ? ($sc->user->full_name ?: $sc->user->username) : 'Dept Head';
+                                        @endphp
+                                        @include('partials.gm_comment_thread', [
+                                            'comment' => $sc->comment_text,
+                                            'commentAt' => $sc->created_at,
+                                            'commentLabel' => "Dept Comment ({$scDeptCode})",
+                                            'authorBadge' => $scAuthor,
+                                            'boxThemeClass' => 'bg-info-subtle border border-info-subtle text-dark',
+                                            'titleColorClass' => 'text-info-emphasis',
+                                            'headerIconClass' => 'fas fa-comment-alt text-info',
+                                            'replyPlaceholder' => 'Write GM reply to department comment...',
+                                            'replies' => $sc->commentReplies ?? collect(),
+                                            'targetType' => 'strategy_comment',
+                                            'targetId' => $sc->id,
+                                            'itemTitle' => "[{$goal->goal_code}] {$goal->goal_title}",
+                                            'sourceContext' => 'strategy_activation',
+                                            'compact' => true,
+                                        ])
+                                    @endforeach
+                                </div>
+                            @endif
                         </td>
 
                         <!-- Owner Departments -->

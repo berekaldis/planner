@@ -6,6 +6,7 @@ use App\Models\AnnualGoal;
 use App\Models\AuditLog;
 use App\Models\Department;
 use App\Models\MonthlyStrategyActivation;
+use App\Models\StrategyComment;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -21,8 +22,20 @@ class StrategyController extends Controller
         $perspective = $request->query('perspective');
         $departmentId = $request->query('department_id');
 
-        $query = AnnualGoal::with('departments')
-            ->where('year', $selectedYear);
+        $query = AnnualGoal::with([
+            'departments',
+            'strategyComments' => function ($q) use ($selectedYear, $selectedMonth, $user, $departmentId) {
+                $q->where('year', $selectedYear)
+                  ->where('month', $selectedMonth)
+                  ->with(['department', 'user', 'commentReplies.user'])
+                  ->orderBy('created_at');
+                if ($user->isDeptHead()) {
+                    $q->where('department_id', $user->department_id);
+                } elseif (!empty($departmentId)) {
+                    $q->where('department_id', (int)$departmentId);
+                }
+            },
+        ])->where('year', $selectedYear);
 
         $hasPerspectiveCol = Schema::hasColumn('annual_goals', 'perspective');
 
@@ -34,14 +47,19 @@ class StrategyController extends Controller
             $userDeptId = $user->department_id;
             $departmentId = $userDeptId;
             $query->where(function ($q) use ($userDeptId) {
-                $q->whereDoesntHave('departments')
-                  ->orWhereHas('departments', fn($sub) => $sub->where('departments.id', $userDeptId));
+                $q->where(function ($emptyQ) {
+                    $emptyQ->whereDoesntHave('departments')
+                           ->whereNull('responsible_department_id');
+                })
+                ->orWhere('responsible_department_id', $userDeptId)
+                ->orWhereHas('departments', fn($sub) => $sub->where('departments.id', $userDeptId));
             });
             $departments = Department::where('id', $userDeptId)->get();
         } else {
             if ($departmentId) {
-                $query->whereHas('departments', function ($q) use ($departmentId) {
-                    $q->where('departments.id', $departmentId);
+                $query->where(function ($q) use ($departmentId) {
+                    $q->where('responsible_department_id', $departmentId)
+                      ->orWhereHas('departments', fn($sub) => $sub->where('departments.id', $departmentId));
                 });
             }
             $departments = Department::where('active', 1)->orderBy('department_name')->get();
@@ -50,10 +68,16 @@ class StrategyController extends Controller
         $goals = $query->orderBy('goal_code')->get();
 
         // Fetch active goal IDs according to GM activation for the selected year and month
-        $activeGoalIds = MonthlyStrategyActivation::where('year', $selectedYear)
+        $activeQuery = MonthlyStrategyActivation::where('year', $selectedYear)
             ->where('month', $selectedMonth)
-            ->where('active', 'YES')
-            ->pluck('annual_goal_id')
+            ->where('active', 'YES');
+        if ($user->isDeptHead() && $user->department_id) {
+            $deptScopeId = $user->department_id;
+            $activeQuery->where(function ($q) use ($deptScopeId) {
+                $q->where('department_id', $deptScopeId)->orWhereNull('department_id');
+            });
+        }
+        $activeGoalIds = $activeQuery->pluck('annual_goal_id')
             ->unique()
             ->toArray();
 
@@ -95,9 +119,19 @@ class StrategyController extends Controller
         $inactiveCount = max(0, $totalCount - $activeCount);
 
         // Build filtered query for the paginated table
-        $query = AnnualGoal::with(['departments' => fn($q) => $q->orderBy('is_primary', 'desc')])
-            ->where('year', $selectedYear)
-            ->where('status', 'ACTIVE');
+        $query = AnnualGoal::with([
+            'departments' => fn($q) => $q->orderBy('is_primary', 'desc'),
+            'strategyComments' => function ($q) use ($selectedYear, $selectedMonth, $selectedDept) {
+                $q->where('year', $selectedYear)
+                  ->where('month', $selectedMonth)
+                  ->with(['department', 'user', 'commentReplies.user'])
+                  ->orderBy('created_at');
+                if ($selectedDept > 0) {
+                    $q->where('department_id', $selectedDept);
+                }
+            },
+        ])->where('year', $selectedYear)
+          ->where('status', 'ACTIVE');
 
         if (!empty($search)) {
             $query->where(function ($q) use ($search) {
@@ -613,5 +647,118 @@ class StrategyController extends Controller
         }
 
         return back()->with('success', "Strategic plan {$code} deleted successfully.");
+    }
+
+    /**
+     * Department Head (or Admin) adds a comment on a GM-Activated Strategic Plan.
+     */
+    public function storeGoalComment(Request $request, $id)
+    {
+        $user = Auth::user();
+        $validated = $request->validate([
+            'year' => 'required|string|max:50',
+            'month' => 'required|string|max:50',
+            'department_id' => 'nullable|exists:departments,id',
+            'comment_text' => 'required|string|max:2000',
+        ]);
+
+        $goal = AnnualGoal::with('departments')->findOrFail($id);
+        $year = trim($validated['year']);
+        $month = trim($validated['month']);
+        $commentText = trim($validated['comment_text']);
+
+        if ($commentText === '') {
+            return back()->with('error', 'Comment text cannot be empty.');
+        }
+
+        if ($user->canAccessAllDepartments()) {
+            $deptId = (int) ($validated['department_id'] ?: ($goal->responsible_department_id ?: ($goal->departments->first()->id ?? 0)));
+            if ($deptId <= 0) {
+                $deptId = (int) Department::where('active', 1)->value('id');
+            }
+            $isActivated = MonthlyStrategyActivation::where('annual_goal_id', $goal->id)
+                ->where('year', $year)
+                ->where('month', $month)
+                ->where('active', 'YES')
+                ->exists();
+        } else {
+            $deptId = (int) $user->department_id;
+            if ($deptId <= 0) {
+                abort(403, 'No department assigned to your account.');
+            }
+
+            $assignedIds = $goal->departments ? $goal->departments->pluck('id')->map(fn($d) => (int) $d)->all() : [];
+            if (!empty($goal->responsible_department_id)) {
+                $assignedIds[] = (int) $goal->responsible_department_id;
+            }
+            $assignedIds = array_unique($assignedIds);
+
+            if (!empty($assignedIds) && !in_array($deptId, $assignedIds, true)) {
+                abort(403, 'Unauthorized: your department is not assigned to this strategic plan.');
+            }
+
+            $isActivated = MonthlyStrategyActivation::where('annual_goal_id', $goal->id)
+                ->where('year', $year)
+                ->where('month', $month)
+                ->where('active', 'YES')
+                ->where(function ($q) use ($deptId) {
+                    $q->where('department_id', $deptId)->orWhereNull('department_id');
+                })
+                ->exists();
+        }
+
+        if (!$isActivated) {
+            return back()->with('error', "Comments can only be added to Strategic Plans activated by General Management for {$month} {$year}.");
+        }
+
+        $strategyComment = StrategyComment::create([
+            'annual_goal_id' => $goal->id,
+            'department_id' => $deptId,
+            'year' => $year,
+            'month' => $month,
+            'user_id' => $user->id,
+            'comment_text' => $commentText,
+        ]);
+
+        $dept = Department::find($deptId);
+        $deptCode = $dept->department_code ?? "Dept #{$deptId}";
+        $deptName = htmlspecialchars($dept->department_name ?? 'Department', ENT_QUOTES, 'UTF-8');
+        $safeGoalTitle = htmlspecialchars("[{$goal->goal_code}] {$goal->title}", ENT_QUOTES, 'UTF-8');
+        $safeComment = htmlspecialchars($commentText, ENT_QUOTES, 'UTF-8');
+        $safeAuthor = htmlspecialchars($user->full_name ?: $user->username, ENT_QUOTES, 'UTF-8');
+
+        AuditLog::log(
+            'COMMENT_STRATEGY_GOAL',
+            'strategy',
+            "{$deptCode} ({$user->name}) commented on active strategic plan {$goal->goal_code} ({$month} {$year}): {$commentText}",
+            $strategyComment->id
+        );
+
+        $activationUrl = route('strategy.activation', [
+            'year' => $year,
+            'month' => $month,
+            'search' => $goal->goal_code,
+        ]);
+
+        $replyMarkup = [
+            'inline_keyboard' => [
+                [
+                    ['text' => '💬 View & Reply to Strategy Comment', 'url' => $activationUrl],
+                ],
+            ],
+        ];
+
+        notify_gm_submission(
+            "💬 Active Strategy Comment: {$deptCode} ({$goal->goal_code})",
+            "<b>{$deptName}</b> commented on an Active Strategic Plan for <b>{$month} {$year}</b>:\n\n"
+                . "• <b>Strategy:</b> {$safeGoalTitle}\n"
+                . "• <b>Comment:</b> {$safeComment}\n"
+                . "• <b>By:</b> {$safeAuthor}",
+            $deptId,
+            $activationUrl,
+            $replyMarkup
+        );
+
+        return back()->with('success', "Comment added to Active Strategic Plan {$goal->goal_code} and General Manager notified.");
     }
 }

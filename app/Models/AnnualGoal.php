@@ -68,6 +68,13 @@ class AnnualGoal extends Model
         return $this->hasMany(MonthlyPlan::class, 'annual_goal_id');
     }
 
+    public function strategyComments()
+    {
+        return $this->hasMany(StrategyComment::class, 'annual_goal_id')
+            ->orderBy('created_at')
+            ->orderBy('id');
+    }
+
     public function isActivatedFor(string $year, string $month): bool
     {
         return $this->monthlyActivations()

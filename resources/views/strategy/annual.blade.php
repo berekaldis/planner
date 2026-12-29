@@ -97,6 +97,9 @@
                     @php
                         $leadDeptId = (int) ($goal->responsible_department_id ?: ($goal->departments->firstWhere('pivot.is_primary', 1)->id ?? ($goal->departments->first()->id ?? 0)));
                         $coOwnerIds = $goal->departments->pluck('id')->map(fn($id) => (int) $id)->filter(fn($id) => $id !== $leadDeptId)->values()->all();
+                        $isActivated = in_array($goal->id, $activeGoalIds ?? []);
+                        $goalComments = $goal->strategyComments ?? collect();
+                        $canDeptComment = $isActivated && (auth()->user()->isDeptHead() || auth()->user()->isSuperAdmin());
                         $editGoalPayload = [
                             'id' => $goal->id,
                             'goal_code' => $goal->goal_code,
@@ -124,6 +127,62 @@
                             @if($goal->target_description)
                                 <div class="small text-muted mt-1">{{ $goal->target_description }}</div>
                             @endif
+
+                            @if($goalComments->isNotEmpty())
+                                <div class="mt-2 d-flex flex-column gap-1.5">
+                                    @foreach($goalComments as $sc)
+                                        @php
+                                            $scDeptCode = $sc->department?->department_code ?? 'Dept';
+                                            $scAuthor = $sc->user ? ($sc->user->full_name ?: $sc->user->username) : 'Dept Head';
+                                        @endphp
+                                        @include('partials.gm_comment_thread', [
+                                            'comment' => $sc->comment_text,
+                                            'commentAt' => $sc->created_at,
+                                            'commentLabel' => "Dept Comment ({$scDeptCode})",
+                                            'authorBadge' => $scAuthor,
+                                            'boxThemeClass' => 'bg-info-subtle border border-info-subtle text-dark',
+                                            'titleColorClass' => 'text-info-emphasis',
+                                            'headerIconClass' => 'fas fa-comment-alt text-info',
+                                            'replyPlaceholder' => (auth()->user()->isGM() || auth()->user()->isSuperAdmin()) ? 'Write GM reply to department comment...' : 'Write a follow-up reply...',
+                                            'replies' => $sc->commentReplies ?? collect(),
+                                            'targetType' => 'strategy_comment',
+                                            'targetId' => $sc->id,
+                                            'itemTitle' => "[{$goal->goal_code}] {$goal->goal_title}",
+                                            'sourceContext' => 'strategy_annual',
+                                            'compact' => true,
+                                        ])
+                                    @endforeach
+                                </div>
+                            @endif
+
+                            @if($canDeptComment)
+                                <div class="mt-2">
+                                    <button type="button"
+                                            class="btn btn-xs btn-outline-warning text-dark py-0.5 px-2 fw-semibold"
+                                            style="font-size: 0.72rem;"
+                                            data-bs-toggle="collapse"
+                                            data-bs-target="#addStrategyCommentAnnual_{{ $goal->id }}">
+                                        <i class="fas fa-comment-medical me-1"></i>Add Comment ({{ $selectedMonth }})
+                                    </button>
+                                    <div class="collapse mt-2" id="addStrategyCommentAnnual_{{ $goal->id }}">
+                                        <form method="POST" action="{{ route('strategy.goals.comment', $goal->id) }}" class="p-2 rounded bg-light border shadow-xs">
+                                            @csrf
+                                            <input type="hidden" name="year" value="{{ $selectedYear }}">
+                                            <input type="hidden" name="month" value="{{ $selectedMonth }}">
+                                            @if(auth()->user()->canAccessAllDepartments() && $leadDeptId > 0)
+                                                <input type="hidden" name="department_id" value="{{ $leadDeptId }}">
+                                            @endif
+                                            <textarea name="comment_text" rows="2" class="form-control form-control-sm mb-1.5" placeholder="Add your department's comment on this GM-activated strategic plan for {{ $selectedMonth }}..." required maxlength="2000"></textarea>
+                                            <div class="d-flex justify-content-end gap-1">
+                                                <button type="button" class="btn btn-xs btn-outline-secondary py-0.5 px-2" data-bs-toggle="collapse" data-bs-target="#addStrategyCommentAnnual_{{ $goal->id }}">Cancel</button>
+                                                <button type="submit" class="btn btn-xs btn-primary py-0.5 px-2 fw-semibold">
+                                                    <i class="fas fa-paper-plane me-1"></i>Submit Comment
+                                                </button>
+                                            </div>
+                                        </form>
+                                    </div>
+                                </div>
+                            @endif
                         </td>
                         <td>
                             <div class="small text-secondary">{{ $goal->definition_of_done }}</div>
@@ -141,9 +200,6 @@
                             </div>
                         </td>
                         <td class="text-center">
-                            @php
-                                $isActivated = in_array($goal->id, $activeGoalIds ?? []);
-                            @endphp
                             @if($isActivated)
                                 <span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1" title="Activated by GM for {{ $selectedMonth }}">
                                     <i class="fas fa-check-circle me-1"></i>Active

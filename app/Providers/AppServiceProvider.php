@@ -583,6 +583,26 @@ class AppServiceProvider extends ServiceProvider
                 }
                 Cache::forever('schema_comment_replies_v1', true);
             }
+
+            // Auto-heal strategy_comments table for Dept Head comments on Active Strategic Plans
+            if (!Cache::has('schema_strategy_comments_v1')) {
+                if (!Schema::hasTable('strategy_comments')) {
+                    DB::statement("CREATE TABLE IF NOT EXISTS `strategy_comments` (
+                        `id` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                        `annual_goal_id` BIGINT UNSIGNED NOT NULL,
+                        `department_id` BIGINT UNSIGNED NOT NULL,
+                        `year` VARCHAR(50) NOT NULL,
+                        `month` VARCHAR(50) NOT NULL,
+                        `user_id` BIGINT UNSIGNED NOT NULL,
+                        `comment_text` TEXT NOT NULL,
+                        `created_at` TIMESTAMP NULL,
+                        `updated_at` TIMESTAMP NULL,
+                        KEY `idx_strat_comm_period` (`year`, `month`, `annual_goal_id`),
+                        KEY `idx_strat_comm_dept` (`department_id`, `annual_goal_id`)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                }
+                Cache::forever('schema_strategy_comments_v1', true);
+            }
         } catch (\Throwable $e) {
             // Graceful fallback if database connection or migration is not yet initialized
         }
